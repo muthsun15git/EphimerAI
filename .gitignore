@@ -1,0 +1,28 @@
+# secrets & local state
+.env
+backend/data/
+*.db
+*.db-journal
+.cloudflared.log
+caddy-root.crt
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# node
+node_modules/
+frontend/.next/
+frontend/out/
+*.tsbuildinfo
+next-env.d.ts
+
+# os / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

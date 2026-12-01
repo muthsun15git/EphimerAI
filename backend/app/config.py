@@ -1,0 +1,108 @@
+"""Application settings loaded from environment variables / .env.
+
+Provider keys set here are only fallbacks: keys a user pastes into /settings
+are stored encrypted in the vault and take precedence (see router registry).
+"""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+REPO_DIR = BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(REPO_DIR / ".env", BACKEND_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # ---- core ----
+    app_secret: str = ""
+    vault_key: str = ""
+    access_code: str = ""
+
+    # ---- networking ----
+    public_url: str = "http://localhost:8000"
+    cors_origins: str = "http://localhost:3000"
+    # Directory of the static Next.js export to serve at "/". Empty disables it.
+    frontend_dist: str = str(REPO_DIR / "frontend" / "out")
+
+    # ---- storage ----
+    database_url: str = ""
+    data_dir: Path = BACKEND_DIR / "data"
+    redis_url: str = ""
+    connectors_dir: Path = REPO_DIR / "connectors"
+    # Launch the MCP connector servers at startup (tests turn this off).
+    connectors_enabled: bool = True
+
+    # ---- guardrails ----
+    session_token_budget: int = 200_000
+    session_cost_budget_usd: float = 2.0
+    approval_timeout_seconds: int = 300
+    mutating_actions_per_hour: int = 20
+
+    # ---- providers (fallbacks) ----
+    openai_api_key: str = ""
+    anthropic_api_key: str = ""
+    gemini_api_key: str = ""
+    nvidia_api_key: str = ""
+    deepgram_api_key: str = ""
+    elevenlabs_api_key: str = ""
+    fal_api_key: str = ""
+    kie_api_key: str = ""
+    runway_api_key: str = ""
+    local_llm_base_url: str = ""
+    local_llm_model: str = ""
+    local_vlm_model: str = ""
+    local_tts_base_url: str = ""
+
+    default_text_provider: str = "anthropic"
+    default_vision_provider: str = "anthropic"
+    default_stt_provider: str = "openai"
+    default_tts_provider: str = "openai"
+    default_image_provider: str = "openai"
+    default_video_provider: str = "kie"
+
+    # ---- OAuth apps (fallbacks) ----
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    linkedin_client_id: str = ""
+    linkedin_client_secret: str = ""
+    x_client_id: str = ""
+    x_client_secret: str = ""
+
+    session_max_age_days: int = Field(default=30, ge=1)
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def resolved_database_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        return f"sqlite+aiosqlite:///{(self.data_dir / 'assistant.db').as_posix()}"
+
+    @property
+    def frontend_dist_path(self) -> Path | None:
+        if not self.frontend_dist:
+            return None
+        path = Path(self.frontend_dist)
+        return path if (path / "index.html").is_file() else None
+
+    def missing_core_secrets(self) -> list[str]:
+        return [
+            name.upper()
+            for name in ("app_secret", "vault_key", "access_code")
+            if not getattr(self, name)
+        ]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

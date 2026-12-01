@@ -1,0 +1,52 @@
+name: multimodal-claw-assistant
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file: .env
+    environment:
+      # Static files are served by Caddy in Docker mode, not by FastAPI.
+      FRONTEND_DIST: ""
+    volumes:
+      - backend-data:/app/data
+    extra_hosts:
+      # lets LOCAL_LLM_BASE_URL=http://host.docker.internal:11434/v1 reach Ollama on the host
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # Caddy serving the static Next.js build, terminating TLS and proxying
+  # /api + /ws to the backend so everything lives on one origin.
+  frontend:
+    build:
+      context: ./frontend
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8080:8080" # plain HTTP upstream for Tailscale Serve / Cloudflare Tunnel
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["redis"]
+    restart: unless-stopped
+
+volumes:
+  backend-data:
+  caddy-data:
+  caddy-config:

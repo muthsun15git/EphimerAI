@@ -1,0 +1,112 @@
+"""FastAPI entrypoint: app wiring, health checks and the realtime WebSocket."""
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+
+from app import __version__, media, realtime
+from app.agent.jobs import VideoJobs
+from app.agent.tools import builtin_registry
+from app.api import auth_routes, settings_routes
+from app.config import get_settings
+from app.connectors.manager import ConnectorManager
+from app.connectors.oauth import OAuthFlows
+from app.db import Database
+from app.router.modality_router import ModalityRouter
+from app.security.auth import SessionSigner
+from app.security.guardrails import Guardrails
+from app.security.vault import Vault
+
+log = logging.getLogger("assistant")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    missing = settings.missing_core_secrets()
+    if missing:
+        raise RuntimeError(
+            f"Missing required settings: {', '.join(missing)}. "
+            "Run ./setup.sh (or setup.bat) to generate them in .env."
+        )
+
+    db = Database(settings)
+    await db.create_all()
+
+    app.state.settings = settings
+    app.state.db = db
+    app.state.vault = Vault(settings.vault_key)
+    app.state.signer = SessionSigner(settings)
+    app.state.guardrails = Guardrails(
+        db.sessionmaker,
+        approval_timeout_seconds=settings.approval_timeout_seconds,
+        mutating_actions_per_hour=settings.mutating_actions_per_hour,
+    )
+    app.state.router = ModalityRouter(settings, app.state.vault, db.sessionmaker)
+    app.state.tools = builtin_registry()
+    app.state.guardrails.register(*app.state.tools.policies())
+    app.state.hub = realtime.Hub()
+    app.state.media = media.MediaStore(settings.data_dir / "media")
+    app.state.video_jobs = VideoJobs(app.state.media, app.state.hub.broadcast)
+    app.state.oauth = OAuthFlows(settings, app.state.vault, db.sessionmaker)
+    app.state.connectors = ConnectorManager(settings.connectors_dir, app.state.vault, db.sessionmaker, app.state.oauth)
+    if settings.connectors_enabled:
+        await app.state.connectors.start(app.state.tools, app.state.guardrails)
+    log.info("Assistant backend %s ready (db=%s)", __version__, "sqlite" if db.is_sqlite else "sql")
+    try:
+        yield
+    finally:
+        await app.state.connectors.aclose()
+        await app.state.video_jobs.aclose()
+        await app.state.router.aclose()
+        await db.dispose()
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(title="Multimodal Claw Assistant", version=__version__, lifespan=lifespan)
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.exception_handler(RuntimeError)
+    async def runtime_error_handler(_: Request, exc: RuntimeError) -> JSONResponse:
+        log.exception("Unhandled runtime error")
+        return JSONResponse({"detail": str(exc)}, status_code=500)
+
+    @app.get("/health", tags=["health"])
+    async def health() -> dict:
+        return {"status": "ok", "version": __version__}
+
+    @app.get("/api/health/ready", tags=["health"])
+    async def ready(request: Request) -> dict:
+        async with request.app.state.db.sessionmaker() as db:
+            await db.execute(text("SELECT 1"))
+        return {"status": "ready"}
+
+    app.include_router(auth_routes.router)
+    app.include_router(auth_routes.connectors_router)
+    app.include_router(settings_routes.router)
+    app.include_router(media.router)
+    app.include_router(realtime.router)
+
+    # Serve the static PWA build last so API/WS routes take precedence (native mode).
+    dist = settings.frontend_dist_path
+    if dist is not None:
+        app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")
+
+    return app
+
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+app = create_app()

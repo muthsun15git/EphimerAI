@@ -1,0 +1,480 @@
+"""Realtime agent loop for one WebSocket session.
+
+Turn flow:  utterance audio -> STT -> LLM (with latest camera frame + tools)
+            -> streamed text deltas -> sentence chunks -> TTS audio frames.
+
+Every tool call runs through Guardrails (allow-list, budget, rate limit,
+HITL approval for mutating actions, audit). A new utterance or an explicit
+`interrupt` cancels the running turn (barge-in) and keeps history valid.
+"""
+
+import asyncio
+import base64
+import binascii
+import logging
+import time
+import uuid
+from collections import deque
+from typing import TYPE_CHECKING, Any
+
+from app.agent.prompts import build_system_prompt
+from app.agent.tools import ToolContext, ToolRegistry, tool_env
+from app.agent.voice import SentenceChunker, pcm16_to_wav, speakable
+from app.router.providers.base import TTS_SAMPLE_RATE
+from app.router.types import (
+    ChatDone,
+    ChatResult,
+    ImagePart,
+    Message,
+    ProviderError,
+    TextDelta,
+    TextPart,
+    ToolCall,
+    ToolResult,
+    Usage,
+    validate_tool_args,
+)
+from app.security.guardrails import ActionContext, ActionDenied, BudgetExceeded, SessionBudget
+
+if TYPE_CHECKING:
+    from app.realtime import Connection, Hub
+
+log = logging.getLogger(__name__)
+
+MAX_TOOL_STEPS = 6
+MAX_HISTORY_MESSAGES = 40
+MAX_REPLY_TOKENS = 2048
+MAX_AUDIO_BYTES = 16_000 * 2 * 90  # 90 s of 16 kHz PCM16
+MAX_FRAME_BYTES = 4 * 1024 * 1024
+# Continuous sampling: a frame younger than this rides along with the next turn.
+SAMPLED_FRAME_MAX_AGE_S = 6.0
+
+
+class Session:
+    def __init__(self, state: Any, user_id: str, conn: "Connection", hub: "Hub"):
+        self.state = state
+        self.user_id = user_id
+        self.conn = conn
+        self.hub = hub
+        self.id = uuid.uuid4().hex
+        self.budget = SessionBudget(state.settings.session_token_budget, state.settings.session_cost_budget_usd)
+        self.history: list[Message] = []
+        self.tools: ToolRegistry = state.tools
+
+        # client preferences
+        self.tts_enabled = True
+        self.voice: str | None = None
+        self.language: str | None = None
+
+        # camera
+        self.frame: ImagePart | None = None
+        self.frame_at = 0.0
+        self.frame_is_snapshot = False
+        self.frame_pending = False  # captured since the last turn
+
+        # utterance being received
+        self._audio: bytearray | None = None
+        self._audio_mime = "audio/pcm"
+        self._audio_rate = 16_000
+
+        self._turn: asyncio.Task | None = None
+
+    # ---------------------------------------------------------------- inbound
+
+    async def on_json(self, msg: dict[str, Any]) -> None:
+        kind = msg.get("type")
+        if kind == "ping":
+            await self.conn.send_json({"type": "pong", "t": msg.get("t")})
+        elif kind == "settings":
+            self.tts_enabled = bool(msg.get("tts", self.tts_enabled))
+            self.voice = msg.get("voice") or self.voice
+            self.language = msg.get("language") or self.language
+        elif kind == "text":
+            text = str(msg.get("text", "")).strip()
+            if text:
+                self.start_turn(text=text)
+        elif kind == "audio_start":
+            self._audio = bytearray()
+            self._audio_mime = str(msg.get("mime", "audio/pcm"))
+            self._audio_rate = int(msg.get("sample_rate", 16_000))
+        elif kind == "audio_end":
+            audio, self._audio = self._audio, None
+            if audio:
+                self.start_turn(audio=bytes(audio))
+        elif kind == "audio_cancel":
+            self._audio = None
+        elif kind == "frame":
+            await self._on_frame(msg)
+        elif kind == "interrupt":
+            await self.interrupt()
+        elif kind == "approval_response":
+            ok = self.state.guardrails.gate.resolve(
+                str(msg.get("approval_id", "")), self.user_id, bool(msg.get("approved")),
+                msg.get("params") if isinstance(msg.get("params"), dict) else None,
+            )
+            await self.conn.send_json({"type": "approval_ack", "approval_id": msg.get("approval_id"), "ok": ok})
+        else:
+            await self._error("unsupported", f"Unsupported message type: {kind}")
+
+    async def on_bytes(self, data: bytes) -> None:
+        if self._audio is None:
+            return
+        if len(self._audio) + len(data) > MAX_AUDIO_BYTES:
+            self._audio = None
+            await self._error("audio_too_long", "That recording was too long; please keep it under 90 seconds.")
+            return
+        self._audio += data
+
+    async def _on_frame(self, msg: dict[str, Any]) -> None:
+        try:
+            data = base64.b64decode(str(msg.get("data", "")), validate=True)
+        except (binascii.Error, ValueError):
+            await self._error("bad_frame", "Camera frame was not valid base64.")
+            return
+        if not data or len(data) > MAX_FRAME_BYTES:
+            await self._error("bad_frame", "Camera frame is empty or larger than 4 MB.")
+            return
+        media_type = str(msg.get("mime", "image/jpeg"))
+        if media_type not in ("image/jpeg", "image/png", "image/webp"):
+            await self._error("bad_frame", "Camera frames must be JPEG, PNG or WebP.")
+            return
+        self.frame = ImagePart(data, media_type)
+        self.frame_at = time.monotonic()
+        self.frame_is_snapshot = msg.get("source") == "snapshot"
+        self.frame_pending = True
+        if self.frame_is_snapshot:
+            await self.conn.send_json({"type": "frame_ack", "bytes": len(data)})
+
+    # ---------------------------------------------------------------- turns
+
+    def start_turn(self, *, text: str | None = None, audio: bytes | None = None) -> None:
+        previous = self._turn
+        turn_id = uuid.uuid4().hex[:12]
+        self._turn = asyncio.create_task(self._run_turn(turn_id, previous, text, audio))
+
+    async def interrupt(self) -> None:
+        if self._turn and not self._turn.done():
+            self._turn.cancel()
+            await asyncio.gather(self._turn, return_exceptions=True)
+        await self.conn.send_json({"type": "tts_stop"})
+
+    async def close(self) -> None:
+        if self._turn and not self._turn.done():
+            self._turn.cancel()
+            await asyncio.gather(self._turn, return_exceptions=True)
+
+    async def _run_turn(self, turn_id: str, previous: asyncio.Task | None, text: str | None, audio: bytes | None) -> None:
+        if previous and not previous.done():  # barge-in: the newest request wins
+            previous.cancel()
+            await asyncio.gather(previous, return_exceptions=True)
+            await self.conn.send_json({"type": "tts_stop"})
+        try:
+            if audio is not None:
+                await self._status("transcribing", turn_id)
+                text = await self._transcribe(audio)
+                await self.conn.send_json({"type": "transcript", "turn_id": turn_id, "role": "user", "text": text, "final": True})
+                if not text:
+                    await self._status("idle", turn_id)
+                    return
+            else:
+                await self.conn.send_json({"type": "transcript", "turn_id": turn_id, "role": "user", "text": text, "final": True, "typed": True})
+            await self._respond(turn_id, text or "")
+        except asyncio.CancelledError:
+            await self.conn.send_json({"type": "turn_cancelled", "turn_id": turn_id})
+            raise
+        except BudgetExceeded as exc:
+            await self._error("budget_exceeded", str(exc), turn_id)
+        except ProviderError as exc:
+            await self._error("provider_error", f"{exc.provider}: {exc.message}", turn_id)
+        except Exception:
+            log.exception("Turn %s failed", turn_id)
+            await self._error("internal", "Something went wrong handling that request.", turn_id)
+        finally:
+            await self._status("idle", turn_id)
+
+    async def _transcribe(self, audio: bytes) -> str:
+        mime = self._audio_mime
+        if mime in ("audio/pcm", "audio/l16", "pcm16"):
+            audio, mime = pcm16_to_wav(audio, self._audio_rate), "audio/wav"
+        stt = await self.state.router.get(self.user_id, "stt")
+        transcript = await stt.transcribe(audio, mime, language=self.language)
+        return transcript.text
+
+    async def _respond(self, turn_id: str, text: str) -> None:
+        tools = self.tools.available(await tool_env(self.state, self.user_id))
+        specs = [t.spec for t in tools]
+        system = build_system_prompt([s.name for s in specs])
+
+        user_parts: list[Any] = []
+        frame = self._take_frame()
+        if frame is not None:
+            user_parts.append(frame)
+        user_parts.append(TextPart(text))
+        self.history.append(Message("user", user_parts))
+        self._trim_history()
+
+        tts = TtsPipeline(self, turn_id) if self.tts_enabled else None
+        usage = Usage()
+        reply: list[str] = []
+        pending_calls: list[ToolCall] = []
+        partial: list[str] = []
+        try:
+            for _step in range(MAX_TOOL_STEPS):
+                self.budget.ensure_available()
+                modality = "vision" if self._latest_image_index() is not None else "text"
+                llm = await self.state.router.get(self.user_id, modality)
+                await self._status("thinking", turn_id)
+                result: ChatResult | None = None
+                partial = []
+                async for event in llm.stream_chat(
+                    system=system, messages=self._prepare(llm.supports_vision),
+                    tools=specs or None, max_tokens=MAX_REPLY_TOKENS,
+                ):
+                    if isinstance(event, TextDelta):
+                        partial.append(event.text)
+                        await self.conn.send_json({"type": "assistant_delta", "turn_id": turn_id, "text": event.text})
+                        if tts:
+                            tts.feed(event.text)
+                    elif isinstance(event, ChatDone):
+                        result = event.result
+                partial = []
+                assert result is not None
+                usage = usage + result.usage
+                self.budget.charge(result.usage.total_tokens, result.usage.cost_usd)
+                self.history.append(result.message)
+                reply.append(result.message.text)
+
+                if result.stop_reason == "refusal":
+                    note = "I can't help with that one."
+                    reply.append(note)
+                    await self.conn.send_json({"type": "assistant_delta", "turn_id": turn_id, "text": note})
+                    if tts:
+                        tts.feed(note)
+                    break
+                if result.stop_reason != "tool_use":
+                    break
+                pending_calls = list(result.message.tool_calls)
+                results = await self._run_tools(turn_id, pending_calls)
+                self.history.append(Message("user", results))
+                pending_calls = []
+            else:
+                note = " I stopped after several tool steps; tell me if you want me to continue."
+                reply.append(note)
+                await self.conn.send_json({"type": "assistant_delta", "turn_id": turn_id, "text": note})
+
+            if tts:
+                await tts.finish()
+            await self.conn.send_json({
+                "type": "assistant_done", "turn_id": turn_id, "text": "".join(reply),
+                "usage": {"tokens": usage.total_tokens, "cost_usd": round(usage.cost_usd, 5)},
+                "budget": self.budget.snapshot(),
+            })
+        except BaseException:
+            # Keep history valid for the next turn whatever happened.
+            if pending_calls:
+                self.history.append(Message("user", [
+                    ToolResult(c.id, c.name, "Not completed: the user interrupted.", is_error=True) for c in pending_calls
+                ]))
+            elif partial:
+                self.history.append(Message("assistant", [TextPart("".join(partial) + " …")]))
+            if tts:
+                await tts.cancel()
+            raise
+
+    async def _run_tools(self, turn_id: str, calls: list[ToolCall]) -> list[ToolResult]:
+        guardrails = self.state.guardrails
+        scopes = {t.policy.scope for t in self.tools.available(await tool_env(self.state, self.user_id))}
+        actx = ActionContext(
+            user_id=self.user_id, session_id=self.id, budget=self.budget,
+            emit=lambda event: self.hub.broadcast(self.user_id, event), enabled_scopes=scopes,
+        )
+        tctx = ToolContext(
+            user_id=self.user_id, session_id=self.id, router=self.state.router, media=self.state.media,
+            video_jobs=self.state.video_jobs, emit=self.conn.send_json, latest_frame=self.frame,
+        )
+        results: list[ToolResult] = []
+        for call in calls:
+            tool = self.tools.get(call.name)
+            summary = tool.summarize(call.arguments) if tool else ""
+            await self._tool_status(turn_id, call, "running", summary)
+            if tool is None:
+                results.append(ToolResult(call.id, call.name, f"Unknown tool '{call.name}'.", is_error=True))
+                await self._tool_status(turn_id, call, "error", "unknown tool")
+                continue
+            if error := validate_tool_args(tool.spec, call):
+                results.append(ToolResult(call.id, call.name, f"Invalid arguments: {error}", is_error=True))
+                await self._tool_status(turn_id, call, "error", error)
+                continue
+            try:
+                output = await guardrails.run_tool(
+                    actx, call.name, call.arguments, lambda params, t=tool: t.handler(params, tctx), summary=summary
+                )
+                results.append(ToolResult(call.id, call.name, str(output)))
+                await self._tool_status(turn_id, call, "done", summary)
+                if tool.policy.scope != "media":  # media tools already emitted their output
+                    await self.conn.send_json({
+                        "type": "tool_result", "turn_id": turn_id, "call_id": call.id, "name": call.name,
+                        "content": str(output)[:20_000],
+                    })
+            except ActionDenied as exc:
+                results.append(ToolResult(call.id, call.name, str(exc), is_error=True))
+                await self._tool_status(turn_id, call, "denied", str(exc))
+            except BudgetExceeded:
+                raise
+            except ProviderError as exc:
+                results.append(ToolResult(call.id, call.name, f"{exc.provider} error: {exc.message}", is_error=True))
+                await self._tool_status(turn_id, call, "error", exc.message)
+            except Exception as exc:
+                log.exception("Tool %s failed", call.name)
+                results.append(ToolResult(call.id, call.name, f"Tool failed: {type(exc).__name__}", is_error=True))
+                await self._tool_status(turn_id, call, "error", "internal error")
+        return results
+
+    # ---------------------------------------------------------------- history
+
+    def _take_frame(self) -> ImagePart | None:
+        """Attach the camera frame to this turn if the user just snapped one, or
+        continuous sampling delivered a recent one."""
+        if not self.frame_pending or self.frame is None:
+            return None
+        fresh = self.frame_is_snapshot or (time.monotonic() - self.frame_at) <= SAMPLED_FRAME_MAX_AGE_S
+        self.frame_pending = False
+        return self.frame if fresh else None
+
+    def _latest_image_index(self) -> int | None:
+        for i in range(len(self.history) - 1, -1, -1):
+            msg = self.history[i]
+            if msg.role == "user" and any(isinstance(p, ImagePart) for p in msg.parts):
+                return i
+        return None
+
+    def _prepare(self, supports_vision: bool) -> list[Message]:
+        """Only the most recent camera frame is sent; older ones become a placeholder."""
+        keep = self._latest_image_index() if supports_vision else None
+        out: list[Message] = []
+        for i, msg in enumerate(self.history):
+            if msg.role == "user" and i != keep and any(isinstance(p, ImagePart) for p in msg.parts):
+                parts = [TextPart("[earlier camera frame omitted]") if isinstance(p, ImagePart) else p for p in msg.parts]
+                msg = Message(msg.role, parts, msg.native)
+            out.append(msg)
+        return out
+
+    def _trim_history(self) -> None:
+        if len(self.history) <= MAX_HISTORY_MESSAGES:
+            return
+        cut = len(self.history) - MAX_HISTORY_MESSAGES
+        # Start on a plain user turn so no tool_result is orphaned from its call.
+        while cut < len(self.history) - 1 and not (
+            self.history[cut].role == "user" and not any(isinstance(p, ToolResult) for p in self.history[cut].parts)
+        ):
+            cut += 1
+        del self.history[:cut]
+
+    # ---------------------------------------------------------------- outbound
+
+    async def _status(self, state: str, turn_id: str) -> None:
+        await self.conn.send_json({"type": "status", "state": state, "turn_id": turn_id})
+
+    async def _tool_status(self, turn_id: str, call: ToolCall, status: str, summary: str) -> None:
+        await self.conn.send_json({
+            "type": "tool_status", "turn_id": turn_id, "call_id": call.id, "name": call.name,
+            "status": status, "summary": summary,
+        })
+
+    async def _error(self, code: str, message: str, turn_id: str | None = None) -> None:
+        await self.conn.send_json({"type": "error", "code": code, "message": message, "turn_id": turn_id})
+
+
+class TtsPipeline:
+    """Speaks a streamed reply sentence by sentence.
+
+    Synthesis of the next sentence starts while the current one is still being
+    sent, so there is no gap waiting on the provider between sentences.
+    """
+
+    PREFETCH = 2
+
+    def __init__(self, session: Session, turn_id: str):
+        self.session = session
+        self.turn_id = turn_id
+        self.chunker = SentenceChunker()
+        self.sentences: asyncio.Queue[str | None] = asyncio.Queue()
+        self.task = asyncio.create_task(self._run())
+
+    def feed(self, text: str) -> None:
+        for sentence in self.chunker.feed(text):
+            self.sentences.put_nowait(sentence)
+
+    async def finish(self) -> None:
+        tail = self.chunker.flush()
+        if tail:
+            self.sentences.put_nowait(tail)
+        self.sentences.put_nowait(None)
+        await self.task
+
+    async def cancel(self) -> None:
+        self.task.cancel()
+        await asyncio.gather(self.task, return_exceptions=True)
+
+    async def _run(self) -> None:
+        conn = self.session.conn
+        try:
+            tts = await self.session.state.router.get(self.session.user_id, "tts")
+        except ProviderError as exc:
+            await self.session._error("tts_unavailable", exc.message, self.turn_id)
+            while await self.sentences.get() is not None:
+                pass
+            return
+
+        slots = asyncio.Semaphore(self.PREFETCH)
+        order: asyncio.Queue[asyncio.Queue | None] = asyncio.Queue()
+        synth_tasks: deque[asyncio.Task] = deque()
+
+        async def synthesize(text: str, out: asyncio.Queue) -> None:
+            try:
+                async for chunk in tts.stream_speech(speakable(text), voice=self.session.voice):
+                    await out.put(chunk)
+            except ProviderError as exc:
+                await out.put(exc)
+            finally:
+                await out.put(None)
+
+        async def produce() -> None:
+            while (sentence := await self.sentences.get()) is not None:
+                await slots.acquire()
+                out: asyncio.Queue = asyncio.Queue()
+                synth_tasks.append(asyncio.create_task(synthesize(sentence, out)))
+                await order.put(out)
+            await order.put(None)
+
+        producer = asyncio.create_task(produce())
+        started = failed = False
+        carry = b""
+        try:
+            while (out := await order.get()) is not None:
+                while (chunk := await out.get()) is not None:
+                    if isinstance(chunk, ProviderError):
+                        if not failed:
+                            failed = True
+                            await self.session._error("tts_failed", chunk.message, self.turn_id)
+                        continue
+                    if not started:
+                        started = True
+                        await self.session._status("speaking", self.turn_id)
+                        await conn.send_json({
+                            "type": "tts_start", "turn_id": self.turn_id,
+                            "format": "pcm16", "sample_rate": TTS_SAMPLE_RATE, "channels": 1,
+                        })
+                    data = carry + chunk
+                    cut = len(data) - (len(data) % 2)  # keep frames 16-bit aligned
+                    carry = data[cut:]
+                    if cut:
+                        await conn.send_bytes(data[:cut])
+                slots.release()
+            if started:
+                await conn.send_json({"type": "tts_end", "turn_id": self.turn_id})
+        finally:
+            producer.cancel()
+            for task in synth_tasks:
+                task.cancel()
+            await asyncio.gather(producer, *synth_tasks, return_exceptions=True)

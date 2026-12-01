@@ -1,0 +1,13 @@
+# Conda environment for the backend (and MCP connectors).
+#   conda env create -f environment.yml
+#   conda activate claw-assistant
+# Update after requirements change:
+#   conda env update -f environment.yml --prune
+name: claw-assistant
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - -r backend/requirements-dev.txt

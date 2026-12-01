@@ -1,0 +1,43 @@
+{
+	# Issue certificates from Caddy's own local CA (works for LAN IPs).
+	# Root cert: /data/caddy/pki/authorities/local/root.crt inside the container.
+	local_certs
+	servers {
+		# Trust X-Forwarded-* from tunnels (Tailscale Serve / cloudflared) on the host.
+		trusted_proxies static private_ranges
+	}
+}
+
+(app) {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(self), microphone=(self), geolocation=()"
+		-Server
+	}
+
+	@backend path /api/* /ws/* /health /media/*
+	handle @backend {
+		reverse_proxy backend:8000
+	}
+
+	handle {
+		root * /srv
+		@sw path /sw.js
+		header @sw Cache-Control "no-cache"
+		try_files {path} {path}/index.html /index.html
+		file_server
+	}
+}
+
+{$SITE_ADDRESS:localhost} {
+	tls internal
+	import app
+}
+
+# Plain-HTTP listener used as the upstream for HTTPS tunnels.
+:8080 {
+	import app
+}
