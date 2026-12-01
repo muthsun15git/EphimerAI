@@ -112,6 +112,11 @@ class CloudService:
         async with self._sm() as db:
             await self._vault.put(db, user_id, KIND, vault_name(type_id, conn_id), secret, meta)
 
+    async def _save_secret(self, user_id: str, type_id: str, conn_id: str, secret: dict[str, Any]) -> None:
+        """Store only the secret; metadata (sync result, test result) is left exactly as it is."""
+        async with self._sm() as db:
+            await self._vault.put(db, user_id, KIND, vault_name(type_id, conn_id), secret)
+
     async def _update_meta(self, user_id: str, type_id: str, conn_id: str, **meta: Any) -> None:
         async with self._sm() as db:
             await self._vault.update_meta(db, user_id, KIND, vault_name(type_id, conn_id), **meta)
@@ -161,8 +166,9 @@ class CloudService:
         finally:
             await client.aclose()
         secret["oauth"] = self._token_record(token, None)
-        await self._save(user, type_id, conn_id, secret, {**meta, "oauth": {"account": account, "authorized": True,
-                         "write": bool(values.get("allow_write"))}, "test": None})
+        await self._save_secret(user, type_id, conn_id, secret)
+        await self._update_meta(user, type_id, conn_id, oauth={"account": account, "authorized": True,
+                                "write": bool(values.get("allow_write"))}, test=None)
         return user, type_id, conn_id, account
 
     async def _token_request(self, type_id: str, values: dict[str, Any], secret: dict[str, Any], form: dict[str, str]) -> dict[str, Any]:
@@ -204,7 +210,7 @@ class CloudService:
                 raise NeedsAuth(f"Couldn't renew the sign-in ({exc}). Reconnect it on the Connections page.") from exc
             record = self._token_record(token, record)
             secret["oauth"] = record
-            await self._save(user_id, type_id, conn_id, secret, meta)
+            await self._save_secret(user_id, type_id, conn_id, secret)
         return record["access_token"], meta
 
     def _client(self, type_id: str, values: dict[str, Any], token: str) -> Any:

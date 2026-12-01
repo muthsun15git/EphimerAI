@@ -5,6 +5,7 @@ VAULT_KEY may contain several comma-separated keys: the first encrypts, all
 decrypt, and `rotate()` re-encrypts every row with the first key.
 """
 
+import asyncio
 import json
 from dataclasses import dataclass
 from datetime import datetime
@@ -40,6 +41,9 @@ class Vault:
             self._fernet = MultiFernet([Fernet(k.encode()) for k in parts])
         except ValueError as exc:
             raise VaultError("VAULT_KEY is not a valid Fernet key (32 url-safe base64 bytes).") from exc
+        # Metadata is updated read-modify-write by several callers at once (the Test button, background sync,
+        # token refresh). Without serialising them, the slower commit silently overwrites the other's change.
+        self._write_lock = asyncio.Lock()
 
     @staticmethod
     def generate_key() -> str:
@@ -65,21 +69,23 @@ class Vault:
         secret: dict[str, Any],
         meta: dict[str, Any] | None = None,
     ) -> None:
-        row = await self._row(db, user_id, kind, name)
-        if row is None:
-            row = Credential(user_id=user_id, kind=kind, name=name)
-            db.add(row)
-        row.ciphertext = self.encrypt(secret)
-        if meta is not None:
-            row.meta = meta
-        await db.commit()
+        async with self._write_lock:
+            row = await self._row(db, user_id, kind, name)
+            if row is None:
+                row = Credential(user_id=user_id, kind=kind, name=name)
+                db.add(row)
+            row.ciphertext = self.encrypt(secret)
+            if meta is not None:
+                row.meta = meta
+            await db.commit()
 
     async def update_meta(self, db: AsyncSession, user_id: str, kind: str, name: str, **meta: Any) -> None:
-        row = await self._row(db, user_id, kind, name)
-        if row is None:
-            raise VaultError(f"No credential {kind}/{name}")
-        row.meta = {**(row.meta or {}), **meta}
-        await db.commit()
+        async with self._write_lock:
+            row = await self._row(db, user_id, kind, name)
+            if row is None:
+                raise VaultError(f"No credential {kind}/{name}")
+            row.meta = {**(row.meta or {}), **meta}
+            await db.commit()
 
     async def get(self, db: AsyncSession, user_id: str, kind: str, name: str) -> dict[str, Any] | None:
         row = await self._row(db, user_id, kind, name)
