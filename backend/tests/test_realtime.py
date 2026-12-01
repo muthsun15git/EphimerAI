@@ -1,3 +1,4 @@
+import array
 import asyncio
 import base64
 
@@ -5,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.agent.tools import Tool
-from app.agent.voice import SentenceChunker, speakable
+from app.agent.voice import SentenceChunker, pcm16_stats, speakable
 from app.main import create_app
 from app.router.types import (
     ChatDone,
@@ -178,6 +179,13 @@ def test_chunker_and_speakable():
     # Very short first sentences merge with the next so TTS doesn't speak fragments.
     assert SentenceChunker().feed("Hi. Sure thing, here it is. ") == ["Hi. Sure thing, here it is."]
     assert speakable("See [docs](https://x.y) at https://a.b now") == "See docs at now"
+
+
+def test_pcm16_stats():
+    # 0.5 s at 16 kHz alternating +-16384 (half scale): peak 0.5, rms 0.5.
+    pcm = array.array("h", [16384, -16384] * 4000).tobytes()
+    assert pcm16_stats(pcm, 16_000) == "0.50 s, peak 0.500, rms 0.5000"
+    assert pcm16_stats(b"", 16_000) == "0.00 s (empty)"
 
 
 def test_text_turn_streams_text_and_audio(harness):

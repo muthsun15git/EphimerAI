@@ -1,7 +1,10 @@
 """Voice helpers: WAV wrapping for STT and sentence chunking for streaming TTS."""
 
+import array
 import io
+import math
 import re
+import sys
 import wave
 
 _SENTENCE_END = re.compile(r"(?<=[.!?…])[\"')\]]*\s+|\n+")
@@ -19,6 +22,18 @@ def pcm16_to_wav(pcm: bytes, sample_rate: int, channels: int = 1) -> bytes:
         w.setframerate(sample_rate)
         w.writeframes(pcm)
     return buf.getvalue()
+
+
+def pcm16_stats(pcm: bytes, sample_rate: int) -> str:
+    """Duration and levels (full scale = 1.0) of little-endian PCM16 mono audio."""
+    samples = array.array("h", pcm[: len(pcm) - len(pcm) % 2])
+    if sys.byteorder == "big":
+        samples.byteswap()
+    if not samples:
+        return "0.00 s (empty)"
+    peak = max(abs(s) for s in samples) / 32768
+    rms = math.sqrt(sum(s * s for s in samples) / len(samples)) / 32768
+    return f"{len(samples) / sample_rate:.2f} s, peak {peak:.3f}, rms {rms:.4f}"
 
 
 def speakable(text: str) -> str:

@@ -278,12 +278,19 @@ export function useAssistant() {
       return true;
     } catch (err) {
       const name = (err as DOMException)?.name;
+      console.warn("Microphone start failed", err);
       setMicError(
         name === "NotAllowedError"
-          ? "Microphone permission was denied. Allow it in your browser settings."
+          ? "Microphone permission was denied. Allow it in your browser settings (and in your OS privacy settings)."
           : !window.isSecureContext
             ? "The microphone needs HTTPS. Open the app through its https:// address."
-            : "Could not start the microphone.",
+            : name === "NotReadableError"
+              ? "The microphone is in use by another app or blocked by the OS. Close other apps using it and try again."
+              : name === "NotFoundError"
+                ? "No microphone was found."
+                : name === "AbortError"
+                  ? "The audio engine could not load. If you clicked past a certificate warning, install the certificate instead (see README) and reload."
+                  : `Could not start the microphone (${name || "unknown error"}).`,
       );
       return false;
     }

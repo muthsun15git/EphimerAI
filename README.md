@@ -54,6 +54,15 @@ docker compose cp frontend:/data/caddy/pki/authorities/local/root.crt ./caddy-ro
 - **iPhone:** AirDrop or email the file to yourself, open it, then go to *Settings → General → VPN & Device Management* and install it, then *Settings → General → About → Certificate Trust Settings* and enable full trust.
 - **Android:** *Settings → Security → Encryption & credentials → Install a certificate → CA certificate*.
 
+**LAN without Docker (native mode):** create a local CA and a certificate for your LAN IP, then serve HTTPS from uvicorn directly:
+```bash
+cd backend
+python scripts/lan_cert.py 192.168.1.20          # your computer's Wi-Fi IP
+PUBLIC_URL=https://192.168.1.20:8443 uvicorn app.main:app --host 0.0.0.0 --port 8443 \
+  --ssl-certfile data/tls/server.crt --ssl-keyfile data/tls/server.key
+```
+Install `backend/data/tls/ca/claw-local-ca.crt` on the phone as above, then open `https://192.168.1.20:8443`. The phone must be on the same Wi-Fi, and your firewall must allow inbound connections on port 8443. On the laptop itself, use `http://localhost:8000` rather than clicking past a certificate warning: browsers may then block the audio scripts the mic needs.
+
 **Install as an app:** open the URL, then *Share → Add to Home Screen* (iOS Safari) or *⋮ → Install app* (Android Chrome).
 
 ### Phone troubleshooting

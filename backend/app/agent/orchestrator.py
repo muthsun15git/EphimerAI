@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.agent.prompts import build_system_prompt
 from app.agent.tools import ToolContext, ToolRegistry, tool_env
-from app.agent.voice import SentenceChunker, pcm16_to_wav, speakable
+from app.agent.voice import SentenceChunker, pcm16_stats, pcm16_to_wav, speakable
 from app.router.providers.base import TTS_SAMPLE_RATE
 from app.router.types import (
     ChatDone,
@@ -194,10 +194,14 @@ class Session:
 
     async def _transcribe(self, audio: bytes) -> str:
         mime = self._audio_mime
+        stats = ""
         if mime in ("audio/pcm", "audio/l16", "pcm16"):
+            stats = pcm16_stats(audio, self._audio_rate)
             audio, mime = pcm16_to_wav(audio, self._audio_rate), "audio/wav"
         stt = await self.state.router.get(self.user_id, "stt")
         transcript = await stt.transcribe(audio, mime, language=self.language)
+        # Levels only, never content: tells silent/clipped mics apart from STT trouble.
+        log.info("Utterance %s -> %d chars transcribed", stats or f"{len(audio)} bytes {mime}", len(transcript.text))
         return transcript.text
 
     async def _respond(self, turn_id: str, text: str) -> None:
