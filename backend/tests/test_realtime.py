@@ -459,3 +459,81 @@ def test_read_only_connection_offers_browsing_but_not_writing(harness):
         ws.send_json({"type": "text", "text": "what's in Finance?"})
         collect(ws, "assistant_done")
     assert "budget.csv" in str(state.router.llm.calls[1][-1].parts)
+
+
+# ---------------------------------------------------------------- database tools
+
+
+def _shop(client, tmp_path, *, read_only=True):
+    import sqlite3
+
+    path = tmp_path / "shop.db"
+    con = sqlite3.connect(path)
+    con.executescript("CREATE TABLE orders (id INTEGER PRIMARY KEY, status TEXT, total REAL);")
+    con.executemany("INSERT INTO orders VALUES (?,?,?)", [(1, "open", 10.0), (2, "open", 32.5), (3, "paid", 99.0)])
+    con.commit()
+    con.close()
+    client.put("/api/connections/sqlite", json={"values": {"label": "Shop", "path": str(path), "read_only": read_only}})
+    return path
+
+
+def test_run_sql_shows_a_table_card_and_feeds_the_model_the_rows(harness, tmp_path):
+    describe = ToolCall("c1", "describe_database", {})
+    query = ToolCall("c2", "run_sql", {"sql": "SELECT status, SUM(total) AS revenue FROM orders GROUP BY status ORDER BY status"})
+    client, state = harness([describe, query, "Open orders total 42.5 and paid orders 99."])
+    _shop(client, tmp_path)
+    with client.websocket_connect("/ws/session") as ws:
+        tools = ws.receive_json()["tools"]
+        assert {"describe_database", "run_sql"} <= set(tools) and "write_sql" not in tools
+        ws.send_json({"type": "text", "text": "what is our revenue by order status?"})
+        events, _ = collect(ws, "assistant_done")
+    table = next(e for e in events if e["type"] == "table")
+    assert table["columns"] == ["status", "revenue"] and table["rows"] == [["open", 42.5], ["paid", 99.0]] and not table["truncated"]
+    assert table["sql"].startswith("SELECT status") and table["title"] == "Shop"
+    assert "tool_result" not in types(events)  # the table card replaces the raw dump
+    assert "orders: id, status, total" in str(state.router.llm.calls[1][-1].parts)  # schema reached the model first
+    assert "open | 42.5" in str(state.router.llm.calls[2][-1].parts)
+
+
+def test_unsafe_sql_is_refused_and_explained_to_the_model(harness, tmp_path):
+    bad = ToolCall("c1", "run_sql", {"sql": "DELETE FROM orders WHERE id = 1"})
+    client, state = harness([bad, "I can't change data."])
+    path = _shop(client, tmp_path)
+    with client.websocket_connect("/ws/session") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "text", "text": "delete order 1"})
+        events, _ = collect(ws, "assistant_done")
+    assert "approval_required" not in types(events) and "table" not in types(events)
+    assert "Only SELECT" in str(state.router.llm.calls[1][-1].parts)
+    import sqlite3
+
+    assert sqlite3.connect(path).execute("SELECT count(*) FROM orders").fetchone()[0] == 3
+
+
+def test_write_sql_needs_approval_on_a_writable_connection_only(harness, tmp_path):
+    call = ToolCall("c1", "write_sql", {"sql": "UPDATE orders SET status = 'paid' WHERE id = 1"})
+    client, state = harness([call, "Order 1 is now marked paid."])
+    path = _shop(client, tmp_path, read_only=False)
+    import sqlite3
+
+    def status():
+        return sqlite3.connect(path).execute("SELECT status FROM orders WHERE id = 1").fetchone()[0]
+
+    with client.websocket_connect("/ws/session") as ws:
+        assert "write_sql" in ws.receive_json()["tools"]
+        ws.send_json({"type": "text", "text": "mark order 1 as paid"})
+        events, _ = collect(ws, "approval_required")
+        approval = events[-1]
+        assert approval["label"] == "Change data in database" and "UPDATE orders" in approval["summary"]
+        assert status() == "open"  # nothing happened yet
+        ws.send_json({"type": "approval_response", "approval_id": approval["approval_id"], "approved": True})
+        collect(ws, "assistant_done")
+    assert status() == "paid"
+    assert "1 row affected" in str(state.router.llm.calls[1][-1].parts)
+
+
+def test_database_tools_hidden_without_a_connection(harness):
+    client, _ = harness([])
+    with client.websocket_connect("/ws/session") as ws:
+        tools = ws.receive_json()["tools"]
+    assert not {"describe_database", "run_sql", "write_sql"} & set(tools)

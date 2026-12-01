@@ -36,6 +36,9 @@ async def tool_env(state: Any, user_id: str) -> ToolEnv:
     cloud = getattr(state, "cloud", None)
     if cloud is not None:
         connected |= await cloud.scopes(user_id)
+    dbs = getattr(state, "dbs", None)
+    if dbs is not None:
+        connected |= await dbs.scopes(user_id)
     return ToolEnv(cfg, connected)
 
 
@@ -51,6 +54,7 @@ class ToolContext:
     env: ToolEnv | None = None
     docs: Any = None  # DocumentService
     cloud: Any = None  # CloudService
+    dbs: Any = None  # DatabaseService
 
 
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[str]]
@@ -307,8 +311,9 @@ READ_DOCUMENT_TOOL = Tool(
 def builtin_registry() -> ToolRegistry:
     registry = ToolRegistry()
     from app.cloud.tools import cloud_tools
+    from app.dbs.tools import database_tools
 
-    for tool in cloud_tools():
+    for tool in [*cloud_tools(), *database_tools()]:
         registry.register(tool)
     registry.register(SEARCH_DOCUMENTS_TOOL)
     registry.register(READ_DOCUMENT_TOOL)

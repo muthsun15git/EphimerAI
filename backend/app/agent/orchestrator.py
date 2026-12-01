@@ -312,7 +312,7 @@ class Session:
         tctx = ToolContext(
             user_id=self.user_id, session_id=self.id, router=self.state.router, media=self.state.media,
             video_jobs=self.state.video_jobs, emit=self.conn.send_json, latest_frame=self.frame, env=env,
-            docs=getattr(self.state, "docs", None), cloud=getattr(self.state, "cloud", None),
+            docs=getattr(self.state, "docs", None), cloud=getattr(self.state, "cloud", None), dbs=getattr(self.state, "dbs", None),
         )
         results: list[ToolResult] = []
         for call in calls:
@@ -333,7 +333,7 @@ class Session:
                 )
                 results.append(ToolResult(call.id, call.name, str(output)))
                 await self._tool_status(turn_id, call, "done", summary)
-                if tool.policy.scope not in ("media", "help", "documents"):  # these emit their own cards
+                if tool.policy.scope not in ("media", "help", "documents", "database"):  # these emit their own cards
                     await self.conn.send_json({
                         "type": "tool_result", "turn_id": turn_id, "call_id": call.id, "name": call.name,
                         "content": str(output)[:20_000],

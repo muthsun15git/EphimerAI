@@ -150,3 +150,52 @@ Notes:
 Notes: writes are limited to 4 MB per file. Files sync on the schedule you choose (manual, hourly or daily) or when you
 press **Sync now**; at most 200 files per connection are indexed, so point it at a folder if you have more.
 
+---
+
+## Databases
+
+Add a database on the **Connections** page (Databases): PostgreSQL, MySQL/MariaDB, SQL Server, Oracle, a SQLite file, or
+any other database through a SQLAlchemy connection URL. **Save and test** really signs in and reports the server
+version, so a green badge means the credentials work (bad passwords, unknown databases and unreachable servers each
+get a plain message, never your password).
+
+Ask in your own words ("how many orders did we get last month?"). The assistant first looks at the real tables and
+columns, writes one SQL query, and shows you the result as a table, with the SQL available under **Show SQL**.
+
+### What keeps it safe
+Connections are **read-only by default**, and that is enforced in layers:
+
+1. **SQL checks.** Only a single `SELECT` is accepted. Statements that change data or schema, data-modifying CTEs,
+   `SELECT INTO`, row locks, stacked statements, and functions that touch the server, files, the network or
+   sequences (`pg_sleep`, `dblink`, `xp_cmdshell`, `UTL_HTTP`, `nextval`, ...) are refused. Anything the checker can't
+   parse is refused too.
+2. **A read-only database session** where the database supports it (PostgreSQL, MySQL, SQLite, Oracle).
+3. **Limits.** 20-second query timeout, 200 rows per result, and a rollback after every query.
+4. **Your database login (the hard guarantee).** The checks above are strong but they are software. For a real
+   guarantee, connect with a login that only has read permission:
+
+   ```sql
+   -- PostgreSQL
+   CREATE ROLE claw_reader LOGIN PASSWORD '...';
+   GRANT CONNECT ON DATABASE shop TO claw_reader;
+   GRANT USAGE ON SCHEMA public TO claw_reader;
+   GRANT SELECT ON ALL TABLES IN SCHEMA public TO claw_reader;
+   -- MySQL
+   CREATE USER 'claw_reader'@'%' IDENTIFIED BY '...';  GRANT SELECT ON shop.* TO 'claw_reader'@'%';
+   ```
+
+   SQL Server has no session-level read-only mode, so for SQL Server a read-only login matters most.
+
+### Allowing changes
+Untick **Read-only** on a connection and the assistant can run **one `INSERT`, `UPDATE` or `DELETE` at a time**. Each
+statement is shown on an **Approve / Reject** card (you can edit it first). `UPDATE` and `DELETE` must have a `WHERE`
+clause, a change touching more than 1,000 rows is rolled back and refused, and schema changes (`DROP`, `ALTER`,
+`TRUNCATE`, `GRANT`, ...) are always blocked.
+
+### Notes
+- Drivers included: PostgreSQL (psycopg), MySQL/MariaDB (PyMySQL), SQL Server (pymssql), Oracle (python-oracledb, no
+  client install needed). For anything else use **Other database** with its SQLAlchemy URL, and install that driver on
+  the server (`pip install ...`); a missing driver is reported by name.
+- The TLS checkbox encrypts the connection but does not verify the server certificate (like PostgreSQL `sslmode=require`).
+- The database must be reachable **from this server**. Cloud databases usually need this server's IP allow-listed.
+

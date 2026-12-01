@@ -16,6 +16,7 @@ from app.api import auth_routes, connection_routes, document_routes, help_routes
 from app.config import get_settings
 from app.connectors.manager import ConnectorManager
 from app.cloud.service import CloudService
+from app.dbs.service import DatabaseService
 from app.docs.service import DocumentService
 from app.connectors.oauth import OAuthFlows
 from app.db import Database
@@ -58,6 +59,7 @@ async def lifespan(app: FastAPI):
     app.state.docs = DocumentService(
         db.sessionmaker, app.state.router, settings.data_dir / "documents", contextual=settings.docs_contextual
     )
+    app.state.dbs = DatabaseService(app.state.vault, db.sessionmaker)
     app.state.cloud = CloudService(
         settings.public_url, app.state.vault, db.sessionmaker, app.state.docs, schedule=settings.connectors_enabled
     )
@@ -72,6 +74,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await app.state.cloud.aclose()
+        await app.state.dbs.aclose()
         await app.state.docs.aclose()
         await app.state.connectors.aclose()
         await app.state.video_jobs.aclose()
