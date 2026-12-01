@@ -276,8 +276,9 @@ def test_voice_turn_with_snapshot_uses_vision(harness):
         ws.send_json({"type": "frame", "data": frame, "mime": "image/jpeg", "source": "snapshot"})
         assert ws.receive_json()["type"] == "frame_ack"
         ws.send_json({"type": "audio_start", "mime": "audio/pcm", "sample_rate": 16000})
-        ws.send_bytes(b"\x00\x00" * 1600)
-        ws.send_bytes(b"\x00\x00" * 1600)
+        speech = array.array("h", [3000, -3000] * 1600).tobytes()  # 0.2 s of non-silent audio
+        ws.send_bytes(speech)
+        ws.send_bytes(speech)
         ws.send_json({"type": "audio_end"})
         events, _ = collect(ws, "assistant_done")
     transcript = next(e for e in events if e["type"] == "transcript")
@@ -302,3 +303,48 @@ def test_interrupt_cancels_turn_and_next_turn_works(harness):
     second = state.router.llm.calls[1]
     # The interrupted partial reply stays in history, marked as cut off.
     assert second[1].role == "assistant" and second[1].text.endswith("…")
+
+
+def test_silent_mic_reports_clear_error_without_calling_stt(harness):
+    client, state = harness(["unused"])
+    with client.websocket_connect("/ws/session") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "audio_start", "mime": "audio/pcm", "sample_rate": 16000})
+        ws.send_bytes(b"\x00\x00" * 16000)
+        ws.send_json({"type": "audio_end"})
+        events, _ = collect(ws, "error")
+    assert events[-1]["code"] == "mic_silent"
+    assert not state.router.stt.received
+
+
+def test_tiny_clip_is_ignored_without_calling_stt(harness):
+    client, state = harness(["unused"])
+    with client.websocket_connect("/ws/session") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "audio_start", "mime": "audio/pcm", "sample_rate": 16000})
+        ws.send_bytes(array.array("h", [3000, -3000] * 300).tobytes())  # ~0.04 s
+        ws.send_json({"type": "audio_end"})
+        events = []
+        while not (events and events[-1].get("type") == "status" and events[-1].get("state") == "idle"):
+            events.append(ws.receive_json())
+    assert not state.router.stt.received
+
+
+def test_odd_byte_count_audio_is_trimmed_before_stt(harness):
+    client, state = harness(["ok"])
+    with client.websocket_connect("/ws/session") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "audio_start", "mime": "audio/pcm", "sample_rate": 16000})
+        ws.send_bytes(array.array("h", [3000, -3000] * 3200).tobytes() + b"\x01")
+        ws.send_json({"type": "audio_end"})
+        collect(ws, "assistant_done")
+    # 12800 PCM bytes + the 44-byte WAV header; the stray odd byte is gone
+    assert state.router.stt.received[0][0] == 12800 + 44
+
+
+def test_stt_filename_extension_does_not_depend_on_os_mime_database():
+    from app.router.providers.speech import _filename
+
+    assert _filename("audio/wav") == "audio.wav"
+    assert _filename("audio/webm;codecs=opus") == "audio.webm"
+    assert _filename("audio/mp4") == "audio.m4a"

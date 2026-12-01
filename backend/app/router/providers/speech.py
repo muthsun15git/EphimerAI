@@ -18,8 +18,18 @@ from app.router.types import ProviderError, Transcript
 _CHUNK = 4096
 
 
+# Don't rely on the OS mime database: Linux lacks "audio/wav", and a wrong extension
+# makes OpenAI reject the file ("Audio file might be corrupted or unsupported").
+_AUDIO_EXT = {
+    "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/wave": ".wav", "audio/vnd.wave": ".wav",
+    "audio/webm": ".webm", "audio/ogg": ".ogg", "audio/mpeg": ".mp3", "audio/mp3": ".mp3",
+    "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/flac": ".flac", "audio/x-flac": ".flac",
+}
+
+
 def _filename(mime_type: str) -> str:
-    ext = mimetypes.guess_extension(mime_type.split(";")[0].strip()) or ".webm"
+    base = mime_type.split(";")[0].strip().lower()
+    ext = _AUDIO_EXT.get(base) or mimetypes.guess_extension(base) or ".webm"
     return f"audio{ext}"
 
 

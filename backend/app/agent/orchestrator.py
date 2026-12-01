@@ -171,7 +171,7 @@ class Session:
         try:
             if audio is not None:
                 await self._status("transcribing", turn_id)
-                text = await self._transcribe(audio)
+                text = await self._transcribe(audio, turn_id)
                 await self.conn.send_json({"type": "transcript", "turn_id": turn_id, "role": "user", "text": text, "final": True})
                 if not text:
                     await self._status("idle", turn_id)
@@ -192,11 +192,27 @@ class Session:
         finally:
             await self._status("idle", turn_id)
 
-    async def _transcribe(self, audio: bytes) -> str:
+    async def _transcribe(self, audio: bytes, turn_id: str | None = None) -> str:
         mime = self._audio_mime
         stats = ""
         if mime in ("audio/pcm", "audio/l16", "pcm16"):
             stats = pcm16_stats(audio, self._audio_rate)
+            log.info("Utterance received: %s (%d bytes)", stats, len(audio))
+            if len(audio) % 2:
+                # 16-bit samples can't have a half sample; gpt-4o-transcribe rejects such WAVs with a 400.
+                log.warning("Utterance had an odd byte count (%d); dropping the trailing byte", len(audio))
+                audio = audio[:-1]
+            # OpenAI rejects clips under ~0.1 s as "corrupted"; a tap or noise blip isn't speech.
+            if len(audio) < self._audio_rate * 2 * 0.25:
+                return ""
+            if not any(audio):
+                await self._error(
+                    "mic_silent",
+                    "The microphone is sending pure silence. Check that it isn't muted, that no other app is using it, "
+                    "and that this site is allowed to use the right microphone in your browser/OS settings.",
+                    turn_id,
+                )
+                return ""
             audio, mime = pcm16_to_wav(audio, self._audio_rate), "audio/wav"
         stt = await self.state.router.get(self.user_id, "stt")
         transcript = await stt.transcribe(audio, mime, language=self.language)
