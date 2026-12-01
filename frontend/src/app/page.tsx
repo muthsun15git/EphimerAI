@@ -66,6 +66,9 @@ function Workspace() {
           >
             Help
           </button>
+          <Link href="/connections/" className="rounded-md border border-line px-2.5 py-1 font-mono text-[11px] uppercase hover:border-cyan hover:text-cyan">
+            Connect
+          </Link>
           <Link href="/settings/" className="rounded-md border border-line px-2.5 py-1 font-mono text-[11px] uppercase hover:border-cyan hover:text-cyan">
             Settings
           </Link>

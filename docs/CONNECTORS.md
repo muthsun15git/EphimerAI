@@ -109,3 +109,44 @@ Everything in Settings is also available over the API (signed in with your sessi
 | `PUT /api/connectors/imap` | `{imap_host, imap_port, smtp_host, smtp_port, username, password, from_address}`. Tested before saving. |
 | `PUT /api/connectors/erp` | `{kind: sap\|odoo\|erpnext, base_url, ...}`. Tested before saving. |
 | `DELETE /api/connectors/{google\|linkedin\|x\|imap\|erp}` | Disconnect. OAuth tokens are revoked where the provider supports it. |
+
+
+---
+
+## Documents: Google Drive, OneDrive and SharePoint
+
+Set up on the **Connections** page (Unstructured documents). The assistant indexes the files so you can ask about them
+and get answers with the document and page. Each connection can also let the assistant **create files**
+(summaries, reports, notes, tables); every save shows an **Approve / Reject** card first and you can edit the content
+there. It never deletes anything, and it only replaces an existing file when you tell it to.
+
+One redirect URL serves every Drive and OneDrive connection: **`{PUBLIC_URL}/api/connections/oauth/callback`**
+(shown on the Connections page). Register it exactly, including `https` and no trailing slash.
+
+### Google Drive
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable the **Google Drive API**.
+2. Configure the OAuth consent screen (External; add yourself under **Test users**).
+3. *Credentials → Create credentials → OAuth client ID → Web application*; add the redirect URL above.
+4. On the Connections page choose **Google Drive**, paste the Client ID and secret, optionally a folder (a path like
+   `Finance/2026`, or a folder ID), then **Save and test** and press **Connect**.
+
+Notes:
+- Reading asks only for `drive.readonly`. Turning on **Let the assistant create files** asks for the broader `drive`
+  scope, so you sign in again after changing it.
+- In *Testing* mode Google expires the sign-in after 7 days; press **Reconnect** when asked, or publish the app.
+  `drive` is a restricted scope, so publishing for other people requires Google's verification.
+- Google Docs, Sheets and Slides are exported to Word, Excel and PowerPoint and indexed.
+
+### OneDrive / SharePoint
+1. In the [Microsoft Entra admin center](https://entra.microsoft.com/), *App registrations → New registration*.
+   Choose *Web* and add the redirect URL above.
+2. Copy the **Application (client) ID** and **Directory (tenant) ID**; under *Certificates & secrets* add a client secret.
+3. Under *API permissions → Microsoft Graph → Delegated*, add `Files.Read.All`, `Sites.Read.All` and `User.Read`
+   (plus `Files.ReadWrite.All` and `Sites.ReadWrite.All` if you allow creating files). Some tenants need an admin to
+   grant consent.
+4. Choose **OneDrive / SharePoint**, pick *My OneDrive* or *SharePoint site* (paste the site URL, which uses its default
+   document library), then **Save and test** and press **Connect**.
+
+Notes: writes are limited to 4 MB per file. Files sync on the schedule you choose (manual, hourly or daily) or when you
+press **Sync now**; at most 200 files per connection are indexed, so point it at a folder if you have more.
+

@@ -312,7 +312,7 @@ class Session:
         tctx = ToolContext(
             user_id=self.user_id, session_id=self.id, router=self.state.router, media=self.state.media,
             video_jobs=self.state.video_jobs, emit=self.conn.send_json, latest_frame=self.frame, env=env,
-            docs=getattr(self.state, "docs", None),
+            docs=getattr(self.state, "docs", None), cloud=getattr(self.state, "cloud", None),
         )
         results: list[ToolResult] = []
         for call in calls:

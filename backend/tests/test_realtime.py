@@ -380,3 +380,82 @@ def test_search_documents_tool_is_hidden_without_documents(harness):
     client, _ = harness([])
     with client.websocket_connect("/ws/session") as ws:
         assert "search_documents" not in ws.receive_json()["tools"]
+
+
+# ---------------------------------------------------------------- cloud storage tools
+
+
+def _signed_in_drive(client, state, *, allow_write):
+    from tests.fake_cloud import FakeCloud
+    from tests.test_cloud import GOOGLE, connect
+
+    fake = FakeCloud()
+    state.cloud._transport = fake.transport()
+    state.docs._contextual = False
+    fake.g_folder("Finance")
+    connect(client, "google_drive", {**GOOGLE, "allow_write": allow_write})
+    client.portal.call(state.cloud.wait_idle)
+    return fake
+
+
+def test_write_cloud_file_needs_approval_and_honours_the_users_edits(harness):
+    call = ToolCall("c1", "write_cloud_file", {"path": "Reports/q3.md", "content": "# Q3\n\ndraft numbers"})
+    client, state = harness([call, "Saved it to your Drive."])
+    fake = _signed_in_drive(client, state, allow_write=True)
+    with client.websocket_connect("/ws/session") as ws:
+        tools = ws.receive_json()["tools"]
+        assert "write_cloud_file" in tools and "list_cloud_files" in tools
+        ws.send_json({"type": "text", "text": "save a Q3 summary to Drive"})
+        events, _ = collect(ws, "approval_required")
+        approval = events[-1]
+        assert approval["label"] == "Save file to cloud storage" and approval["params"]["path"] == "Reports/q3.md"
+        assert not [v for v in fake.g.values() if v["name"] == "q3.md"]  # nothing written yet
+        ws.send_json({"type": "approval_response", "approval_id": approval["approval_id"], "approved": True,
+                      "params": {**approval["params"], "content": "# Q3\n\nfinal numbers"}})
+        collect(ws, "assistant_done")
+    assert next(v for v in fake.g.values() if v["name"] == "q3.md")["data"] == b"# Q3\n\nfinal numbers"
+    assert "Saved 'Reports/q3.md'" in str(state.router.llm.calls[1][-1].parts)
+
+
+def test_rejected_cloud_write_changes_nothing(harness):
+    call = ToolCall("c1", "write_cloud_file", {"path": "x.md", "content": "nope"})
+    client, state = harness([call, "Okay, I won't save it."])
+    fake = _signed_in_drive(client, state, allow_write=True)
+    with client.websocket_connect("/ws/session") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "text", "text": "save x"})
+        events, _ = collect(ws, "approval_required")
+        ws.send_json({"type": "approval_response", "approval_id": events[-1]["approval_id"], "approved": False})
+        collect(ws, "assistant_done")
+    assert not [v for v in fake.g.values() if v["name"] == "x.md"]
+    assert not [r for r in fake.requests if "upload" in str(r.url)]
+
+
+def test_overwrite_conflict_is_explained_to_the_model_not_raised(harness):
+    first = ToolCall("c1", "write_cloud_file", {"path": "notes.md", "content": "v1"})
+    second = ToolCall("c2", "write_cloud_file", {"path": "notes.md", "content": "v2"})
+    client, state = harness([first, second, "That file already exists; should I replace it?"])
+    fake = _signed_in_drive(client, state, allow_write=True)
+    with client.websocket_connect("/ws/session") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "text", "text": "save notes twice"})
+        for _ in range(2):
+            events, _ = collect(ws, "approval_required")
+            ws.send_json({"type": "approval_response", "approval_id": events[-1]["approval_id"], "approved": True})
+        collect(ws, "assistant_done")
+    assert next(v for v in fake.g.values() if v["name"] == "notes.md")["data"] == b"v1"  # second write did NOT replace it
+    assert "already exists" in str(state.router.llm.calls[2][-1].parts)
+
+
+def test_read_only_connection_offers_browsing_but_not_writing(harness):
+    call = ToolCall("c1", "list_cloud_files", {"folder": "Finance"})
+    client, state = harness([call, "There is one file."])
+    fake = _signed_in_drive(client, state, allow_write=False)
+    fin = next(k for k, v in fake.g.items() if v["name"] == "Finance")
+    fake.g_file("budget.csv", "a,b\n1,2", fin)
+    with client.websocket_connect("/ws/session") as ws:
+        tools = ws.receive_json()["tools"]
+        assert "list_cloud_files" in tools and "write_cloud_file" not in tools
+        ws.send_json({"type": "text", "text": "what's in Finance?"})
+        collect(ws, "assistant_done")
+    assert "budget.csv" in str(state.router.llm.calls[1][-1].parts)

@@ -33,6 +33,9 @@ async def tool_env(state: Any, user_id: str) -> ToolEnv:
     docs = getattr(state, "docs", None)
     if docs is not None and await docs.has_documents(user_id):
         connected.add("documents")
+    cloud = getattr(state, "cloud", None)
+    if cloud is not None:
+        connected |= await cloud.scopes(user_id)
     return ToolEnv(cfg, connected)
 
 
@@ -47,6 +50,7 @@ class ToolContext:
     latest_frame: ImagePart | None = None
     env: ToolEnv | None = None
     docs: Any = None  # DocumentService
+    cloud: Any = None  # CloudService
 
 
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[str]]
@@ -302,6 +306,10 @@ READ_DOCUMENT_TOOL = Tool(
 
 def builtin_registry() -> ToolRegistry:
     registry = ToolRegistry()
+    from app.cloud.tools import cloud_tools
+
+    for tool in cloud_tools():
+        registry.register(tool)
     registry.register(SEARCH_DOCUMENTS_TOOL)
     registry.register(READ_DOCUMENT_TOOL)
     registry.register(HELP_TOOL)
