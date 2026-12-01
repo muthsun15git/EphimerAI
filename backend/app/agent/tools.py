@@ -29,7 +29,10 @@ class ToolEnv:
 async def tool_env(state: Any, user_id: str) -> ToolEnv:
     cfg = await state.router.config(user_id)
     connectors = getattr(state, "connectors", None)
-    connected = await connectors.connected(user_id) if connectors else set()
+    connected = set(await connectors.connected(user_id)) if connectors else set()
+    docs = getattr(state, "docs", None)
+    if docs is not None and await docs.has_documents(user_id):
+        connected.add("documents")
     return ToolEnv(cfg, connected)
 
 
@@ -43,6 +46,7 @@ class ToolContext:
     emit: Emit  # events to the requesting device
     latest_frame: ImagePart | None = None
     env: ToolEnv | None = None
+    docs: Any = None  # DocumentService
 
 
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[str]]
@@ -210,8 +214,96 @@ HELP_TOOL = Tool(
 )
 
 
+# ---------------------------------------------------------------- documents
+
+
+async def _search_documents(args: dict[str, Any], ctx: ToolContext) -> str:
+    from app.docs.service import DocumentError
+
+    query = str(args.get("query") or "").strip()
+    if not query:
+        return "Give a search query."
+    top_k = max(1, min(int(args.get("max_results") or 6), 10))
+    try:
+        passages = await ctx.docs.search(ctx.user_id, query, top_k=top_k, source=args.get("source") or None)
+    except DocumentError as exc:
+        return str(exc)
+    await ctx.emit({"type": "citations", "query": query, "sources": [p.public() for p in passages]})
+    if not passages:
+        return "No relevant passages were found in the user's documents. Say so; do not guess."
+    out = []
+    for p in passages:
+        where = f" ({p.where})" if p.where else ""
+        out.append(f"[{p.n}] {p.title}{where}\n{p.text}")
+        if p.before or p.after:
+            out.append(f"   (nearby: ...{p.before} | {p.after}...)")
+    return "\n\n".join(out)
+
+
+async def _read_document(args: dict[str, Any], ctx: ToolContext) -> str:
+    from app.docs.service import DocumentError
+
+    try:
+        title, text = await ctx.docs.read(ctx.user_id, str(args.get("document") or ""), page=args.get("page"))
+    except DocumentError as exc:
+        return str(exc)
+    return f"{title}" + (f" (page {args['page']})" if args.get("page") else "") + f"\n\n{text}"
+
+
+SEARCH_DOCUMENTS_TOOL = Tool(
+    spec=ToolSpec(
+        name="search_documents",
+        description=(
+            "Search the user's own documents (uploaded files and connected Drive/OneDrive/folders) and get back "
+            "numbered passages with their document, page and section. Use it whenever the user asks about their "
+            "files, company knowledge, policies, contracts, reports or anything that may be in their documents. "
+            "Search with specific terms; call it again with different wording if the first results miss."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "What to look for, phrased as a specific question or key terms."},
+                "max_results": {"type": "integer", "description": "How many passages to return (1-10, default 6)."},
+                "source": {"type": "string", "description": "Optional: limit to one source, e.g. 'upload', 'google_drive', 'onedrive'."},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    ),
+    policy=ToolPolicy("search_documents", scope="documents", label="Search documents"),
+    handler=_search_documents,
+    summarize=lambda a: str(a.get("query", ""))[:80],
+    available=lambda env: "documents" in env.connected,
+)
+
+READ_DOCUMENT_TOOL = Tool(
+    spec=ToolSpec(
+        name="read_document",
+        description=(
+            "Read the text of one document, or one page/slide of it, when search passages aren't enough "
+            "(for example to summarise a whole file). Identify it by the title shown in search results."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "document": {"type": "string", "description": "Document title (or part of it) or id."},
+                "page": {"type": "integer", "description": "Optional page or slide number."},
+            },
+            "required": ["document"],
+            "additionalProperties": False,
+        },
+    ),
+    policy=ToolPolicy("read_document", scope="documents", label="Read document"),
+    handler=_read_document,
+    summarize=lambda a: str(a.get("document", ""))[:80],
+    available=lambda env: "documents" in env.connected,
+)
+
+
 def builtin_registry() -> ToolRegistry:
     registry = ToolRegistry()
+    registry.register(SEARCH_DOCUMENTS_TOOL)
+    registry.register(READ_DOCUMENT_TOOL)
     registry.register(HELP_TOOL)
     registry.register(IMAGE_TOOL)
     registry.register(VIDEO_TOOL)

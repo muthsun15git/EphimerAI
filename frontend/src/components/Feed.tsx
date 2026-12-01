@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import ApprovalCard from "@/components/ApprovalCard";
 import { HelpCard, HelpSuggestions } from "@/components/Help";
+import Sources from "@/components/Sources";
 import { DataResult, GeneratedMedia, VideoJobStatus } from "@/components/MediaOutput";
 import type { Assistant, FeedItem } from "@/lib/useAssistant";
 
@@ -90,6 +91,8 @@ function Item({ item, assistant }: { item: FeedItem; assistant: Assistant }) {
       return item.status === "succeeded" ? null : <VideoJobStatus status={item.status} prompt={item.prompt} error={item.error} />;
     case "help":
       return <HelpCard topic={item.topic} articles={item.articles} onAsk={(text) => void assistant.sendText(text)} />;
+    case "citations":
+      return <Sources query={item.query} sources={item.sources} />;
     case "error":
       return <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{item.message}</p>;
   }

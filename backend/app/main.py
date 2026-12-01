@@ -12,9 +12,10 @@ from sqlalchemy import text
 from app import __version__, media, realtime
 from app.agent.jobs import VideoJobs
 from app.agent.tools import builtin_registry
-from app.api import auth_routes, help_routes, settings_routes
+from app.api import auth_routes, document_routes, help_routes, settings_routes
 from app.config import get_settings
 from app.connectors.manager import ConnectorManager
+from app.docs.service import DocumentService
 from app.connectors.oauth import OAuthFlows
 from app.db import Database
 from app.router.modality_router import ModalityRouter
@@ -53,14 +54,19 @@ async def lifespan(app: FastAPI):
     app.state.hub = realtime.Hub()
     app.state.media = media.MediaStore(settings.data_dir / "media")
     app.state.video_jobs = VideoJobs(app.state.media, app.state.hub.broadcast)
+    app.state.docs = DocumentService(
+        db.sessionmaker, app.state.router, settings.data_dir / "documents", contextual=settings.docs_contextual
+    )
     app.state.oauth = OAuthFlows(settings, app.state.vault, db.sessionmaker)
     app.state.connectors = ConnectorManager(settings.connectors_dir, app.state.vault, db.sessionmaker, app.state.oauth)
+    await app.state.docs.start()
     if settings.connectors_enabled:
         await app.state.connectors.start(app.state.tools, app.state.guardrails)
     log.info("Assistant backend %s ready (db=%s)", __version__, "sqlite" if db.is_sqlite else "sql")
     try:
         yield
     finally:
+        await app.state.docs.aclose()
         await app.state.connectors.aclose()
         await app.state.video_jobs.aclose()
         await app.state.router.aclose()
@@ -97,6 +103,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_routes.router)
     app.include_router(auth_routes.connectors_router)
     app.include_router(settings_routes.router)
+    app.include_router(document_routes.router)
     app.include_router(help_routes.router)
     app.include_router(media.router)
     app.include_router(realtime.router)

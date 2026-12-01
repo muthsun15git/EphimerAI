@@ -348,3 +348,35 @@ def test_stt_filename_extension_does_not_depend_on_os_mime_database():
     assert _filename("audio/wav") == "audio.wav"
     assert _filename("audio/webm;codecs=opus") == "audio.webm"
     assert _filename("audio/mp4") == "audio.m4a"
+
+
+def test_search_documents_tool_returns_numbered_passages_and_a_sources_card(harness, tmp_path):
+    from app.docs.service import DocumentService
+    from tests.test_docs import FakeEmbedder, FakeLLM as DocsLLM, FakeRouter as DocsRouter, make_docx
+
+    call = ToolCall("c1", "search_documents", {"query": "meal allowance"})
+    client, state = harness([call, "According to the travel policy, it's 60 dollars a day."])
+
+    async def embedder(_uid):
+        return FakeEmbedder()
+
+    state.docs = DocumentService(state.db.sessionmaker, DocsRouter(DocsLLM()), tmp_path / "docs", embedder_factory=embedder)
+    uid = client.get("/api/auth/me").json()["user_id"]
+    client.portal.call(state.docs.add, uid, "travel-policy.docx", make_docx())
+    client.portal.call(state.docs.wait_idle)
+
+    with client.websocket_connect("/ws/session") as ws:
+        assert "search_documents" in ws.receive_json()["tools"]  # offered once the user has indexed documents
+        ws.send_json({"type": "text", "text": "what's the meal allowance?"})
+        events, _ = collect(ws, "assistant_done")
+    cite = next(e for e in events if e["type"] == "citations")
+    assert cite["sources"][0]["title"] == "travel-policy.docx" and cite["sources"][0]["n"] == 1
+    assert "tool_result" not in types(events)  # the Sources card replaces the raw passages
+    result = state.router.llm.calls[1][-1].parts[0].content
+    assert result.startswith("[1] travel-policy.docx") and "60 dollars" in result
+
+
+def test_search_documents_tool_is_hidden_without_documents(harness):
+    client, _ = harness([])
+    with client.websocket_connect("/ws/session") as ws:
+        assert "search_documents" not in ws.receive_json()["tools"]

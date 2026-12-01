@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     connectors_dir: Path = REPO_DIR / "connectors"
     # Launch the MCP connector servers at startup (tests turn this off).
     connectors_enabled: bool = True
+    # Contextual retrieval: an LLM situates each chunk in its document at index time (better recall, small cost).
+    docs_contextual: bool = True
 
     # ---- guardrails ----
     session_token_budget: int = 200_000
