@@ -199,3 +199,38 @@ clause, a change touching more than 1,000 rows is rolled back and refused, and s
 - The TLS checkbox encrypts the connection but does not verify the server certificate (like PostgreSQL `sslmode=require`).
 - The database must be reachable **from this server**. Cloud databases usually need this server's IP allow-listed.
 
+---
+
+## ERP: SAP, Oracle Fusion, Microsoft Dynamics 365 (and Odoo, ERPNext)
+
+Set up on the **Connections** page (ERP & business systems). You can connect several ERPs; the assistant asks which one if
+it isn't obvious. Every call runs with the credentials of the user you configure, so that user's ERP roles decide what
+the assistant can read or create; use a dedicated integration user with only the roles you want it to have.
+
+**Reading** (records, stock, order status) needs no approval. **Creating documents** is off by default: tick **Allow
+drafting documents** on a connection to turn it on, and every create still shows an **Approve / Reject** card (you can
+edit the fields first). Documents are created as drafts through the ERP's own API; whether a record starts as an
+unposted draft is decided by the ERP (Odoo, ERPNext, Dynamics sales orders/quotes and Business Central sales orders
+start as drafts).
+
+**Save and test** signs in for real and reports the account; a wrong password or secret says so, and no secret is ever
+shown back.
+
+| System | Sign-in options | Notes |
+|---|---|---|
+| **SAP** (S/4HANA Cloud/on-premise, ECC) | User and password, or OAuth 2.0 client credentials (token URL, client ID, secret) | Host URL + OData service root (default `/sap/opu/odata/sap`). Stock and order services default to the standard S/4HANA APIs (`API_MATERIAL_STOCK_SRV`, `API_SALES_ORDER_SRV`); override them if yours differ. They must be activated in `/IWFND/MAINT_SERVICE`. |
+| **Oracle Fusion Cloud** | User and password, or OAuth 2.0 (IDCS/IAM token URL, client ID, secret, scope) | REST API under `/fscmRestApi/resources/<version>`. Prefix a resource with `hcm:` or `crm:` for those families. Stock defaults to `inventoryOnhandBalances`, orders to `salesOrdersForOrderHub`. |
+| **Dynamics 365** | Microsoft Entra app (tenant ID, client ID, client secret) | Pick the product: *Dataverse* (Sales, Service), *Finance & Operations* or *Business Central*. Register the app and create an application user in the environment with a limited security role. Business Central needs the company chosen when the tenant has several. |
+| **Odoo** | Login and API key | JSON-RPC. |
+| **ERPNext** | API key and secret | REST. |
+
+Things to know:
+- **Defaults are best-effort.** The default stock and order entities were chosen from each vendor's standard APIs and
+  tested against simulated servers, not against live tenants. If a lookup returns "not found", set the **Stock lookup
+  entity** / **Order lookup entity** on the connection. Finance & Operations has no safe default for stock, so set its
+  on-hand entity before asking about stock.
+- Ask for anything else by naming the entity, for example "list the first 5 rows of `customers` in Dynamics" or
+  "show `invoices` in Fusion where Status is Draft".
+- Fusion filters can't contain quotes or semicolons in a value; the assistant uses an advanced filter for those.
+- OAuth tokens are requested by the app, cached until shortly before they expire, and never stored in the ERP connector.
+- The original single ERP slot in Settings keeps working alongside the new connections.

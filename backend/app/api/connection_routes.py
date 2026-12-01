@@ -155,6 +155,8 @@ async def test_connection(
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Connection not found")
         if ctype.oauth:
             result = await _run_oauth_test(request, user_id, ctype, conn_id, meta)
+        elif ctype.category == "erp":
+            result = await _run_erp_test(request, user_id, ctype, conn_id)
         elif ctype.category == "databases":
             await request.app.state.dbs.forget(user_id, type_id, conn_id)  # always test with fresh settings
             result = await request.app.state.dbs.test(user_id, type_id, conn_id)
@@ -232,6 +234,22 @@ async def sync_now(type_id: str, conn_id: str, request: Request, user_id: str = 
 
 
 # ---------------------------------------------------------------- testing
+
+
+async def _run_erp_test(request: Request, user_id: str, ctype: ConnectionType, conn_id: str) -> dict[str, Any]:
+    """Sign in to the ERP through its connector and report who we are; failures say what to fix."""
+    from app.connectors.manager import ConnectorError
+
+    try:
+        res = await request.app.state.connectors.test_erp_connection(user_id, _vault_name(ctype.id, conn_id))
+    except ConnectorError as exc:
+        text = exc.message
+        level = "unauthorized" if ("credentials" in text.lower() or "rejected" in text.lower()) else "unreachable"
+        return {"ok": False, "level": level, "text": text}
+    except Exception:
+        return {"ok": False, "level": "unreachable", "text": "Couldn't run the connection test. Check the server log."}
+    note = f" {res['warning']}" if res.get("warning") else ""
+    return {"ok": True, "level": "verified", "text": f"Signed in as {res.get('account', 'the ERP user')}.{note}"}
 
 
 async def _run_oauth_test(request: Request, user_id: str, ctype: ConnectionType, conn_id: str, meta: dict[str, Any]) -> dict[str, Any]:
