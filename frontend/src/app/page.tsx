@@ -4,6 +4,7 @@ import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
 import AuthGate from "@/components/AuthGate";
 import Feed from "@/components/Feed";
+import { HelpPanel } from "@/components/Help";
 import VisionCapture from "@/components/VisionCapture";
 import VoiceOrb from "@/components/VoiceOrb";
 import { useAssistant } from "@/lib/useAssistant";
@@ -24,6 +25,7 @@ function Workspace() {
   const assistant = useAssistant();
   const { connection, budget, providers } = assistant;
   const [text, setText] = useState("");
+  const [helpOpen, setHelpOpen] = useState(false);
   const desktop = useIsDesktop();
 
   useEffect(() => {
@@ -56,6 +58,13 @@ function Workspace() {
           )}
           <button type="button" onClick={assistant.clearFeed} className="font-mono text-[11px] text-muted uppercase hover:text-ink">
             Clear
+          </button>
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            className="rounded-md border border-line px-2.5 py-1 font-mono text-[11px] uppercase hover:border-cyan hover:text-cyan"
+          >
+            Help
           </button>
           <Link href="/settings/" className="rounded-md border border-line px-2.5 py-1 font-mono text-[11px] uppercase hover:border-cyan hover:text-cyan">
             Settings
@@ -104,6 +113,7 @@ function Workspace() {
           </div>
         </main>
       </div>
+      <HelpPanel open={helpOpen} onClose={() => setHelpOpen(false)} onAsk={(q) => void assistant.sendText(q)} />
     </div>
   );
 }

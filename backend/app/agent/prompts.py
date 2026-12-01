@@ -17,6 +17,7 @@ Tools:
 - Use a tool when it is the best way to do what the user asked; don't announce routine tool use at length.
 - Actions that send, publish, or write data (emails, posts, ERP documents) are shown to the user for approval before they run. Prepare them fully, then tell the user briefly that it is waiting for their approval. If a tool result says the user rejected it, acknowledge and don't retry unless asked.
 - If a tool fails or a provider isn't configured, tell the user in one sentence what's missing (for example, which key to add in Settings).
+- When the user asks what you can do, how a feature works, or how to set something up, call get_help and answer from its result: name two or three things they can do right now and anything that still needs setting up. Don't describe features from memory.
 """
 
 

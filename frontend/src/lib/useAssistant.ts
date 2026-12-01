@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AudioEngine, type MicFrame } from "@/lib/audio";
-import { wsUrl } from "@/lib/api";
+import { type HelpArticle, wsUrl } from "@/lib/api";
 import { EnergyVad } from "@/lib/vad";
 import { type ConnectionStatus, type ServerEvent, WsClient } from "@/lib/wsClient";
 
@@ -27,6 +27,7 @@ export type FeedItem =
     }
   | { kind: "media"; id: string; mediaKind: "image" | "video"; url: string; prompt?: string; model?: string }
   | { kind: "video_job"; id: string; status: string; prompt?: string; error?: string }
+  | { kind: "help"; id: string; topic: string; articles: HelpArticle[] }
   | { kind: "error"; id: string; message: string };
 
 export type Budget = { tokens_used: number; token_limit: number; cost_used_usd: number; cost_limit_usd: number };
@@ -175,6 +176,9 @@ export function useAssistant() {
             ...(e.prompt ? { prompt: String(e.prompt) } : {}),
             ...(e.error ? { error: String(e.error) } : {}),
           });
+          break;
+        case "help":
+          upsert({ kind: "help", id: nextId("help"), topic: String(e.topic ?? ""), articles: (e.articles as HelpArticle[]) ?? [] });
           break;
         case "tts_start":
           ttsRate.current = Number(e.sample_rate) || 24000;

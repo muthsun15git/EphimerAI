@@ -39,3 +39,17 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export type Me = { user_id: string; display_name: string };
+
+export type HelpArticle = {
+  id: string;
+  title: string;
+  summary: string;
+  examples: string[];
+  status: "ready" | "setup";
+  setup: { needs: string[]; href: string } | null;
+  body?: string;
+};
+
+export type HelpResponse = { articles: HelpArticle[]; suggestions: string[] };
+
+export const fetchHelp = (q = "") => api<HelpResponse>(`/api/help${q ? `?q=${encodeURIComponent(q)}` : ""}`);

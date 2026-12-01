@@ -50,9 +50,9 @@ const PREFS_KEY = "claw.voicePrefs";
 
 // ---------------------------------------------------------------- shared UI
 
-function Section({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
+function Section({ id, title, description, children }: { id?: string; title: string; description?: ReactNode; children: ReactNode }) {
   return (
-    <section className="space-y-4">
+    <section id={id} className="scroll-mt-4 space-y-4">
       <div>
         <h2 className="text-lg font-semibold">{title}</h2>
         {description && <p className="text-sm text-muted">{description}</p>}
@@ -642,6 +642,12 @@ function SettingsPage() {
     if (params.size) window.history.replaceState(null, "", window.location.pathname);
   }, [load]);
 
+  // Deep links from Help ("/settings/#connections"): scroll once the cards have loaded.
+  const loaded = !!providers && !!accounts;
+  useEffect(() => {
+    if (loaded && window.location.hash) document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
+  }, [loaded]);
+
   const signOut = async () => {
     await api("/api/auth/logout", { method: "POST" });
     window.location.href = "/";
@@ -663,17 +669,18 @@ function SettingsPage() {
         <p className={`rounded-lg border px-3 py-2 text-sm ${banner.ok ? "border-ok/40 bg-ok/10 text-ok" : "border-danger/40 bg-danger/10 text-danger"}`}>{banner.text}</p>
       )}
 
-      <Section title="AI providers" description="Paste API keys here; they're encrypted on your server. Keys in .env work too, but keys saved here take priority.">
+      <Section id="providers" title="AI providers" description="Paste API keys here; they're encrypted on your server. Keys in .env work too, but keys saved here take priority.">
         <div className="space-y-3">{providers?.providers.map((p) => <ProviderCard key={p.name} provider={p} onChange={load} />)}</div>
       </Section>
 
       {providers && (
-        <Section title="Which provider does what" description="Choose the default provider and model for each capability.">
+        <Section id="routing" title="Which provider does what" description="Choose the default provider and model for each capability.">
           <RoutingCard data={providers} onChange={load} />
         </Section>
       )}
 
       <Section
+        id="connections"
         title="Connections"
         description={
           <>
@@ -695,11 +702,11 @@ function SettingsPage() {
         </div>
       </Section>
 
-      <Section title="Voice">
+      <Section id="voice" title="Voice">
         <VoiceCard />
       </Section>
 
-      <Section title="Recent actions" description="Every external action the assistant attempted, with your decision.">
+      <Section id="activity" title="Recent actions" description="Every external action the assistant attempted, with your decision.">
         <ActivityCard />
       </Section>
     </main>

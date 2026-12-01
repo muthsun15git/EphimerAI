@@ -12,7 +12,7 @@ from sqlalchemy import text
 from app import __version__, media, realtime
 from app.agent.jobs import VideoJobs
 from app.agent.tools import builtin_registry
-from app.api import auth_routes, settings_routes
+from app.api import auth_routes, help_routes, settings_routes
 from app.config import get_settings
 from app.connectors.manager import ConnectorManager
 from app.connectors.oauth import OAuthFlows
@@ -97,6 +97,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_routes.router)
     app.include_router(auth_routes.connectors_router)
     app.include_router(settings_routes.router)
+    app.include_router(help_routes.router)
     app.include_router(media.router)
     app.include_router(realtime.router)
 

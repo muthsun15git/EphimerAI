@@ -30,6 +30,11 @@ A self-hosted **vision + voice** AI assistant that runs in your laptop browser a
 
 Approval requests appear as a card on **every device you're signed in on**. You can edit the email or post text before approving, and they expire if you don't answer. ERP lookups and search results show as tables.
 
+**Ask it what it can do**
+- Ask "what can you do?" or "how do I connect Gmail?" and the assistant answers from a built-in help library, **based on what you've set up**: it names what works right now and links to the Settings section for anything that doesn't.
+- A **Help** button opens every feature with its status (Ready / Set up), how to use it, and examples you can tap to try.
+- The empty screen suggests a few things to try, again based on what's ready.
+
 **Set up and stay in control**
 - **Everything is configured at `/settings`**: paste and test API keys, pick which provider and model does each job (text, vision, speech-to-text, speech, images, video), connect accounts with one click, and review a log of recent actions.
 - **Safety limits:** tools are off unless allowed, each session has a token and cost budget (defaults: 200,000 tokens / $2), actions are rate-limited, and every tool action is recorded in the activity log.
@@ -39,7 +44,7 @@ Approval requests appear as a card on **every device you're signed in on**. You 
 - Laptop browser, or installed on your phone's home screen as an app (PWA) on iPhone and Android.
 - Handles phone realities: notch and home-bar safe areas, recovers when a call or app switch interrupts the mic or camera, reconnects after network drops, and keeps the screen awake in hands-free mode.
 
-> **Status:** all phases are built and tested. The test suites, a browser test with real speech and camera, and live calls to OpenAI, Anthropic, Gemini and Kie.ai pass, and voice and camera work on a real phone over LAN HTTPS. Not yet confirmed with live Gmail/LinkedIn/X/ERP accounts; reports welcome. See [Roadmap](#roadmap).
+> **Status:** phases 0–7 are built and tested; documents, structured data and custom integrations are next. The test suites, a browser test with real speech and camera, and live calls to OpenAI, Anthropic, Gemini and Kie.ai pass, and voice and camera work on a real phone over LAN HTTPS. Not yet confirmed with live Gmail/LinkedIn/X/ERP accounts; reports welcome. See [Roadmap](#roadmap).
 
 ---
 
@@ -169,6 +174,22 @@ npm install
 NEXT_PUBLIC_BACKEND_URL=http://localhost:8000 npm run dev   # http://localhost:3000
 ```
 
+### Help articles
+The in-app help lives in [`backend/app/help/articles/`](backend/app/help/articles), one markdown file per feature. The header says when the feature is usable (`requires: email` or `requires: image`), and which examples to offer:
+```markdown
+---
+title: Email
+summary: Search and read your mail, draft replies, and send with your approval.
+requires: email
+order: 60
+suggest: Summarize my unread email
+examples:
+  - Find the last invoice from Acme
+---
+- Search: ask for mail by sender, subject, date or topic.
+```
+`requires` takes `text`, `vision`, `stt`, `tts`, `image`, `video` (ready when a provider for it is set up) or `email`, `social`, `erp` (ready when that account is connected). When you add a feature, add or update its article; `pytest` checks that every article parses.
+
 ### Tests
 | Command | What it checks | Costs money? |
 |---|---|---|
@@ -190,6 +211,10 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the free checks o
 - [x] **Phase 4:** MCP connectors (Gmail/IMAP, LinkedIn/X, SAP/Odoo/ERPNext) with per-user credentials, OAuth2 flows (PKCE, refresh, revoke), and approval-gated actions. Setup guide: [docs/CONNECTORS.md](docs/CONNECTORS.md)
 - [x] **Phase 5:** Vision + Voice workspace (push-to-talk, hands-free VAD, waveform, streaming TTS, camera with manual shutter + opt-in live sampling, multimodal feed with approval cards, media and data tables) and the `/settings` page (provider keys, routing, account connections, voice, activity log)
 - [x] **Phase 6:** mobile hardening (iOS safe areas, no focus zoom, recovery from mic/camera/audio interruptions, screen wake lock in hands-free mode), CI, docs
+- [x] **Phase 7:** help knowledge base: `get_help` tool and `/api/help` that answer from setup-aware articles, Help panel, help cards in the conversation, suggestion chips
+- [ ] **Phase 8:** "Ask my documents": uploads, Drive/OneDrive sync, search with citations
+- [ ] **Phase 9:** structured data: spreadsheets/CSV, SQL databases (read-only by default), Google Sheets, charts
+- [ ] **Phase 10:** bring your own integration: any MCP server or OpenAPI REST API from Settings, under the same guardrails
 
 ## License
 [MIT](LICENSE)

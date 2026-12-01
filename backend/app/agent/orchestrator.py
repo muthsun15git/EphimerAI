@@ -287,14 +287,15 @@ class Session:
 
     async def _run_tools(self, turn_id: str, calls: list[ToolCall]) -> list[ToolResult]:
         guardrails = self.state.guardrails
-        scopes = {t.policy.scope for t in self.tools.available(await tool_env(self.state, self.user_id))}
+        env = await tool_env(self.state, self.user_id)
+        scopes = {t.policy.scope for t in self.tools.available(env)}
         actx = ActionContext(
             user_id=self.user_id, session_id=self.id, budget=self.budget,
             emit=lambda event: self.hub.broadcast(self.user_id, event), enabled_scopes=scopes,
         )
         tctx = ToolContext(
             user_id=self.user_id, session_id=self.id, router=self.state.router, media=self.state.media,
-            video_jobs=self.state.video_jobs, emit=self.conn.send_json, latest_frame=self.frame,
+            video_jobs=self.state.video_jobs, emit=self.conn.send_json, latest_frame=self.frame, env=env,
         )
         results: list[ToolResult] = []
         for call in calls:
@@ -315,7 +316,7 @@ class Session:
                 )
                 results.append(ToolResult(call.id, call.name, str(output)))
                 await self._tool_status(turn_id, call, "done", summary)
-                if tool.policy.scope != "media":  # media tools already emitted their output
+                if tool.policy.scope not in ("media", "help"):  # these emit their own cards
                     await self.conn.send_json({
                         "type": "tool_result", "turn_id": turn_id, "call_id": call.id, "name": call.name,
                         "content": str(output)[:20_000],

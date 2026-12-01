@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import ApprovalCard from "@/components/ApprovalCard";
+import { HelpCard, HelpSuggestions } from "@/components/Help";
 import { DataResult, GeneratedMedia, VideoJobStatus } from "@/components/MediaOutput";
 import type { Assistant, FeedItem } from "@/lib/useAssistant";
 
@@ -24,9 +25,10 @@ export default function Feed({ assistant }: { assistant: Assistant }) {
   if (!feed.length) {
     return (
       <div className="grid h-full place-items-center p-8 text-center text-sm text-muted">
-        <div className="max-w-xs space-y-2">
+        <div className="max-w-sm space-y-2">
           <p className="text-ink">Ask anything, or show me something.</p>
           <p>Hold the mic (or space bar) to talk, turn on Auto for hands-free, or tap the shutter to share what your camera sees.</p>
+          <HelpSuggestions onAsk={(text) => void assistant.sendText(text)} />
         </div>
       </div>
     );
@@ -86,6 +88,8 @@ function Item({ item, assistant }: { item: FeedItem; assistant: Assistant }) {
       return <GeneratedMedia kind={item.mediaKind} url={item.url} prompt={item.prompt} model={item.model} />;
     case "video_job":
       return item.status === "succeeded" ? null : <VideoJobStatus status={item.status} prompt={item.prompt} error={item.error} />;
+    case "help":
+      return <HelpCard topic={item.topic} articles={item.articles} onAsk={(text) => void assistant.sendText(text)} />;
     case "error":
       return <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger">{item.message}</p>;
   }

@@ -205,6 +205,31 @@ def test_text_turn_streams_text_and_audio(harness):
     assert done["budget"]["tokens_used"] == 15
 
 
+def test_help_tool_shows_card_and_reflects_setup(harness):
+    call = ToolCall("c1", "get_help", {"topic": "email"})
+    client, state = harness([call, "Email isn't connected yet; you can connect Gmail in Settings."])
+    with client.websocket_connect("/ws/session") as ws:
+        assert "get_help" in ws.receive_json()["tools"]  # always offered
+        ws.send_json({"type": "text", "text": "what can you do with my email?"})
+        events, _ = collect(ws, "assistant_done")
+    help_event = next(e for e in events if e["type"] == "help")
+    assert help_event["topic"] == "email" and help_event["articles"][0]["id"] == "email"
+    assert help_event["articles"][0]["status"] == "setup"  # fake config: OpenAI only, no accounts
+    assert "tool_result" not in types(events)  # the help card replaces the raw data card
+    tool_result = state.router.llm.calls[1][-1].parts[0]
+    assert "not set up yet" in tool_result.content and "Things to try" in tool_result.content
+
+
+def test_help_api(harness, settings):
+    client, _ = harness([])
+    body = client.get("/api/help").json()
+    assert {a["id"]: a["status"] for a in body["articles"]}["images"] == "ready"
+    assert "What am I looking at?" in body["suggestions"]
+    assert [a["id"] for a in client.get("/api/help", params={"q": "tweet"}).json()["articles"]] == ["social"]
+    client.post("/api/auth/logout")
+    assert client.get("/api/help").status_code == 401
+
+
 def test_mutating_tool_waits_for_approval(harness):
     call = ToolCall("c1", "send_note", {"text": "buy milk"})
     client, state = harness([call, "Done, the note is sent."])

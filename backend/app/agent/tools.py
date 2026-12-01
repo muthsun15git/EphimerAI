@@ -42,6 +42,7 @@ class ToolContext:
     video_jobs: "VideoJobs"
     emit: Emit  # events to the requesting device
     latest_frame: ImagePart | None = None
+    env: ToolEnv | None = None
 
 
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[str]]
@@ -169,8 +170,49 @@ VIDEO_TOOL = Tool(
 )
 
 
+# ---------------------------------------------------------------- help
+
+
+async def _get_help(args: dict[str, Any], ctx: ToolContext) -> str:
+    from app.help import help_center
+
+    topic = str(args.get("topic") or "")
+    if ctx.env is None:
+        return "Help is unavailable right now."
+    text, articles = help_center().answer(topic, ctx.env)
+    await ctx.emit({"type": "help", "topic": topic, "articles": articles})
+    return text
+
+
+HELP_TOOL = Tool(
+    spec=ToolSpec(
+        name="get_help",
+        description=(
+            "Look up what this assistant can do for this user right now, how to use a feature, or how to set "
+            "something up. Use it when the user asks what you can do, how something works, why a feature isn't "
+            "available, or seems unsure what to ask. Results reflect which providers and accounts are set up."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "topic": {
+                    "type": "string",
+                    "description": "What the user wants help with, e.g. 'email', 'camera', 'connect gmail'. "
+                    "Leave empty for an overview of everything.",
+                },
+            },
+            "additionalProperties": False,
+        },
+    ),
+    policy=ToolPolicy("get_help", scope="help", label="Help"),
+    handler=_get_help,
+    summarize=lambda a: a.get("topic") or "overview",
+)
+
+
 def builtin_registry() -> ToolRegistry:
     registry = ToolRegistry()
+    registry.register(HELP_TOOL)
     registry.register(IMAGE_TOOL)
     registry.register(VIDEO_TOOL)
     return registry
