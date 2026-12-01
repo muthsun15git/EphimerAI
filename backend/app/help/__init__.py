@@ -48,8 +48,15 @@ CONNECTOR_NEEDS = {
     "email": "a connected email account (Gmail or IMAP)",
     "social": "a connected LinkedIn or X account",
     "erp": "a connected ERP (SAP, Odoo or ERPNext)",
+    "documents": "an indexed document (upload one on the Documents page; needs an OpenAI key)",
+    "database": "a connected database (add one on the Connections page)",
 }
-SETUP_LINKS = {**{m: "/settings/#providers" for m in MODALITY_NEEDS}, **{c: "/settings/#connections" for c in CONNECTOR_NEEDS}}
+SETUP_LINKS = {
+    **{m: "/settings/#providers" for m in MODALITY_NEEDS},
+    **{c: "/settings/#connections" for c in CONNECTOR_NEEDS},
+    "documents": "/documents/",
+    "database": "/connections/",
+}
 
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP = {

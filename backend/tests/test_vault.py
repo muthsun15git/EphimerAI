@@ -41,3 +41,37 @@ def test_wrong_key_and_missing_key():
         Vault("")
     with pytest.raises(VaultError):
         Vault("not-a-key")
+
+
+async def test_update_meta_merges_onto_the_current_row_not_a_stale_copy(db, settings, user_id):
+    """Regression: a slow caller (the Test button) loaded a connection, a background sync saved its result in
+    between, and the caller's save then wiped that result out because it merged onto its stale in-session copy."""
+    vault = Vault(settings.vault_key)
+    async with db.sessionmaker() as setup:
+        await vault.put(setup, user_id, "connection", "onedrive:x", {"s": 1}, {"label": "X"})
+
+    async with db.sessionmaker() as slow:
+        await vault.info(slow, user_id, "connection")  # the slow caller loads the row first...
+        async with db.sessionmaker() as background:  # ...while a background job saves its own result
+            await vault.update_meta(background, user_id, "connection", "onedrive:x", sync={"state": "done", "added": 2})
+        await vault.update_meta(slow, user_id, "connection", "onedrive:x", test={"ok": True})  # ...then the slow one saves
+
+    async with db.sessionmaker() as check:
+        meta = (await vault.info(check, user_id, "connection"))[0].meta
+    assert meta == {"label": "X", "sync": {"state": "done", "added": 2}, "test": {"ok": True}}
+
+
+async def test_concurrent_meta_updates_do_not_lose_each_other(db, settings, user_id):
+    import asyncio
+
+    vault = Vault(settings.vault_key)
+    async with db.sessionmaker() as setup:
+        await vault.put(setup, user_id, "connection", "c:1", {}, {})
+
+    async def writer(key: str) -> None:
+        async with db.sessionmaker() as s:
+            await vault.update_meta(s, user_id, "connection", "c:1", **{key: True})
+
+    await asyncio.gather(*(writer(f"k{i}") for i in range(12)))
+    async with db.sessionmaker() as check:
+        assert set((await vault.info(check, user_id, "connection"))[0].meta) == {f"k{i}" for i in range(12)}

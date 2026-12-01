@@ -10,6 +10,8 @@ export type AssistantState = "idle" | "listening" | "transcribing" | "thinking" 
 
 export type ApprovalState = "pending" | "approved" | "rejected" | "expired";
 
+export type CitationSource = { n: number; doc_id: string; title: string; where: string; snippet: string };
+
 export type FeedItem =
   | { kind: "user"; id: string; text: string; typed?: boolean; pending?: boolean }
   | { kind: "assistant"; id: string; text: string; done: boolean; interrupted?: boolean }
@@ -28,6 +30,8 @@ export type FeedItem =
   | { kind: "media"; id: string; mediaKind: "image" | "video"; url: string; prompt?: string; model?: string }
   | { kind: "video_job"; id: string; status: string; prompt?: string; error?: string }
   | { kind: "help"; id: string; topic: string; articles: HelpArticle[] }
+  | { kind: "citations"; id: string; query: string; sources: CitationSource[] }
+  | { kind: "table"; id: string; title: string; sql: string; columns: string[]; rows: (string | number | boolean | null)[][]; truncated: boolean }
   | { kind: "error"; id: string; message: string };
 
 export type Budget = { tokens_used: number; token_limit: number; cost_used_usd: number; cost_limit_usd: number };
@@ -179,6 +183,15 @@ export function useAssistant() {
           break;
         case "help":
           upsert({ kind: "help", id: nextId("help"), topic: String(e.topic ?? ""), articles: (e.articles as HelpArticle[]) ?? [] });
+          break;
+        case "citations":
+          upsert({ kind: "citations", id: nextId("cite"), query: String(e.query ?? ""), sources: (e.sources as CitationSource[]) ?? [] });
+          break;
+        case "table":
+          upsert({
+            kind: "table", id: nextId("table"), title: String(e.title ?? ""), sql: String(e.sql ?? ""),
+            columns: (e.columns as string[]) ?? [], rows: (e.rows as (string | number | boolean | null)[][]) ?? [], truncated: !!e.truncated,
+          });
           break;
         case "tts_start":
           ttsRate.current = Number(e.sample_rate) || 24000;

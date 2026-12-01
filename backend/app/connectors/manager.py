@@ -24,6 +24,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.agent.tools import Tool, ToolContext, ToolRegistry
+from app.connectors.erp_profiles import ErpConfigError, ErpProfiles
 from app.connectors.oauth import NeedsReconnect, OAuthFlows
 from app.router.types import ProviderError, ToolSpec
 from app.security.guardrails import Guardrails, ToolPolicy
@@ -138,6 +139,7 @@ class ConnectorManager:
         self.vault = vault
         self._sessionmaker = sessionmaker
         self.oauth = oauth
+        self.profiles = ErpProfiles(vault, sessionmaker)
         self._servers = {
             name: _Server(spec, connectors_dir / spec.script, env or {}) for name, spec in CONNECTORS.items()
         }
@@ -173,15 +175,19 @@ class ConnectorManager:
         def summarize(args: dict[str, Any], _keys=rule.summary_keys) -> str:
             return " · ".join(str(args[k])[:80] for k in _keys if args.get(k))
 
+        needs = "erp_create" if tool.name == "create_erp_draft_document" else connector
         registry.register(Tool(
             spec=spec, policy=policy, handler=handler, summarize=summarize,
-            available=lambda env, _c=connector: _c in env.connected,
+            available=lambda env, _n=needs: _n in env.connected,
         ))
         guardrails.register(policy)
 
     # ---------------------------------------------------------------- calls
 
     async def call(self, user_id: str, connector: str, tool: str, args: dict[str, Any], *, creds: dict[str, Any] | None = None) -> str:
+        if connector == "erp" and creds is None:
+            creds = await self._erp_creds(user_id, args, create=tool == "create_erp_draft_document")
+        args = {k: v for k, v in args.items() if not (connector == "erp" and k == "connection")}
         if creds is None:
             creds = await self.credentials(user_id, connector)
         if not creds:
@@ -191,6 +197,25 @@ class ConnectorManager:
         if getattr(result, "is_error", False):
             raise ConnectorError(connector, text.removeprefix(f"Error executing tool {tool}: "))
         return text if len(text) <= MAX_RESULT_CHARS else text[:MAX_RESULT_CHARS] + "\n[... truncated]"
+
+    async def _erp_creds(self, user_id: str, args: dict[str, Any], *, create: bool) -> dict[str, Any]:
+        try:
+            profile = await self.profiles.pick(user_id, args.get("connection"), create=create)
+            return await self.profiles.creds(user_id, profile)
+        except ErpConfigError as exc:
+            raise ConnectorError("erp", str(exc)) from exc
+
+    async def test_erp_connection(self, user_id: str, conn_name: str) -> dict[str, Any]:
+        """Sign in to a saved ERP connection and report who we are (used by the Connections dashboard)."""
+        profile = next((p for p in await self.profiles.list(user_id) if p.id == conn_name), None)
+        if profile is None:
+            raise ConnectorError("erp", "Connection not found.")
+        try:
+            await self.profiles.forget(profile.id)  # always test with fresh settings
+            creds = await self.profiles.creds(user_id, profile)
+        except ErpConfigError as exc:
+            raise ConnectorError("erp", str(exc)) from exc
+        return await self.test("erp", creds)
 
     async def test(self, connector: str, creds: dict[str, Any]) -> dict[str, Any]:
         """Check credentials before saving them (internal tool, never shown to the model)."""
@@ -208,8 +233,11 @@ class ConnectorManager:
             scopes.add("email")
         if oauth & {"linkedin", "x"}:
             scopes.add("social")
-        if "erp" in direct:
+        profiles = await self.profiles.list(user_id)
+        if profiles:
             scopes.add("erp")
+        if any(p.allow_create for p in profiles):
+            scopes.add("erp_create")
         return scopes
 
     async def credentials(self, user_id: str, connector: str) -> dict[str, Any] | None:

@@ -71,6 +71,13 @@ DEFAULT_MODELS: dict[tuple[str, Modality], str] = {
     ("runway", "video"): "gen4.5",
 }
 
+# Cheap models for bulk background work (see ModalityRouter.get_light_text).
+LIGHT_TEXT_MODELS: dict[str, str] = {
+    "anthropic": "claude-haiku-5-5",
+    "openai": "gpt-5-mini",
+    "gemini": "gemini-2.5-flash",
+}
+
 PREFS_KIND, PREFS_NAME = "pref", "router"
 CRED_KIND = "provider"
 
@@ -184,6 +191,21 @@ class ModalityRouter:
         if provider == "local" and modality == "tts" and self.settings.local_tts_base_url:
             cred = Credential(cred.api_key, self.settings.local_tts_base_url, cred.source)
         return await self._adapter(provider, modality, model, cred)
+
+    async def get_light_text(self, user_id: str) -> Any:
+        """A small, fast text model on the user's default text provider.
+
+        For high-volume background calls (contextualising chunks, reranking) where the
+        flagship model would be slow and expensive.
+        """
+        cfg = await self.config(user_id)
+        wanted = cfg.defaults.get("text", "")
+        provider = wanted if wanted in LIGHT_TEXT_MODELS and cfg.configured(wanted) else next(
+            (p for p in LIGHT_TEXT_MODELS if cfg.configured(p)), None
+        )
+        if provider is None:
+            return await self.get(user_id, "text")
+        return await self._adapter(provider, "text", LIGHT_TEXT_MODELS[provider], cfg.creds[provider])
 
     async def _adapter(self, provider: str, modality: Modality, model: str, cred: Credential) -> Any:
         fingerprint = hashlib.sha256(f"{cred.api_key}|{cred.base_url}".encode()).hexdigest()[:16]
