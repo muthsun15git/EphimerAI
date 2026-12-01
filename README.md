@@ -6,7 +6,40 @@ A self-hosted **vision + voice** AI assistant that runs in your laptop browser a
 - **Your accounts, your tokens:** connectors sign in with *your* OAuth tokens or credentials, stored encrypted on your machine.
 - **Human in the loop:** sending email, publishing posts, and creating ERP documents always pause for an Approve / Reject tap.
 
-> **Status:** all phases are built and tested. The test suites, a browser test with real speech and camera, and live calls to OpenAI, Anthropic, Gemini and Kie.ai pass. Not yet confirmed on real iPhone/Android hardware or with live Gmail/LinkedIn/X/ERP accounts; reports welcome. See [Roadmap](#roadmap).
+## Features
+
+**Talk to it**
+- **Hold to talk** (button, or the space bar on a laptop) or **hands-free mode**, which notices when you start and stop speaking and keeps the moment before you started so your first word isn't cut off.
+- **Spoken replies** that start after the first sentence, not after the whole answer. Tap or start talking to interrupt it.
+- Live waveform: cyan while you talk, amber while it speaks. Choose the voice and language, or turn speech off, in Settings.
+
+**Show it things**
+- Front or rear camera with a **shutter button**: one tap sends one photo, and you ask about it ("what is this?", "read this label").
+- Optional **live mode** that shares a frame every 2 seconds, with a clear "LIVE" badge. Nothing is sent unless you tap the shutter or switch live mode on.
+
+**Create**
+- **Images** ("draw a logo for…") with OpenAI, Gemini or Flux, shown in the conversation.
+- **Short videos** with Kie.ai or Runway. They take a minute or two; progress shows in the feed and the video appears when ready.
+
+**Act in your accounts** (through MCP connectors; see [docs/CONNECTORS.md](docs/CONNECTORS.md))
+| Account | It can | Needs your approval |
+|---|---|---|
+| **Email** (Gmail, or any IMAP/SMTP mailbox) | Search mail, read threads, draft replies | Sending an email |
+| **Social** (LinkedIn, X) | Draft posts, fetch mentions | Publishing a post |
+| **ERP** (SAP, Odoo, ERPNext) | Look up records, check inventory and order status | Creating a document (always as a draft) |
+
+Approval requests appear as a card on **every device you're signed in on**. You can edit the email or post text before approving, and they expire if you don't answer. ERP lookups and search results show as tables.
+
+**Set up and stay in control**
+- **Everything is configured at `/settings`**: paste and test API keys, pick which provider and model does each job (text, vision, speech-to-text, speech, images, video), connect accounts with one click, and review a log of recent actions.
+- **Safety limits:** tools are off unless allowed, each session has a token and cost budget (defaults: 200,000 tokens / $2), actions are rate-limited, and every tool action is recorded in the activity log.
+- **Private by design:** keys and account tokens are stored encrypted on your machine, the app is protected by an access code, and nothing is sent to anyone but the AI providers and accounts you set up.
+
+**Works everywhere**
+- Laptop browser, or installed on your phone's home screen as an app (PWA) on iPhone and Android.
+- Handles phone realities: notch and home-bar safe areas, recovers when a call or app switch interrupts the mic or camera, reconnects after network drops, and keeps the screen awake in hands-free mode.
+
+> **Status:** all phases are built and tested. The test suites, a browser test with real speech and camera, and live calls to OpenAI, Anthropic, Gemini and Kie.ai pass, and voice and camera work on a real phone over LAN HTTPS. Not yet confirmed with live Gmail/LinkedIn/X/ERP accounts; reports welcome. See [Roadmap](#roadmap).
 
 ---
 
