@@ -1,5 +1,6 @@
 """FastAPI entrypoint: app wiring, health checks and the realtime WebSocket."""
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -12,20 +13,48 @@ from sqlalchemy import text
 from app import __version__, media, realtime
 from app.agent.jobs import VideoJobs
 from app.agent.tools import builtin_registry
-from app.api import auth_routes, connection_routes, document_routes, help_routes, settings_routes
+from app.api import (
+    account_routes,
+    approval_routes,
+    audit_routes,
+    auth_routes,
+    connection_routes,
+    document_routes,
+    help_routes,
+    recording_routes,
+    settings_routes,
+)
 from app.config import get_settings
 from app.connectors.manager import ConnectorManager
 from app.cloud.service import CloudService
 from app.dbs.service import DatabaseService
 from app.docs.service import DocumentService
+from app.mailer import Mailer
+from app.migrations import run_migrations
 from app.connectors.oauth import OAuthFlows
 from app.db import Database
 from app.router.modality_router import ModalityRouter
+from app.agent.parked import run_parked
+from app.security.accounts import AccountService
+from app.security.audit import AuditTrail, FileSink, SyslogSink, WebhookSink
 from app.security.auth import SessionSigner
 from app.security.guardrails import Guardrails
+from app.security.ratelimit import FailureLimiter, HitLimiter
 from app.security.vault import Vault
 
 log = logging.getLogger("assistant")
+
+
+async def _sweep_approvals(guardrails: Guardrails) -> None:
+    """Expire approvals that ran out of time, so they leave the inbox and are recorded."""
+    while True:
+        await asyncio.sleep(30)
+        try:
+            await guardrails.sweep()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Approval sweep failed")
 
 
 @asynccontextmanager
@@ -40,20 +69,39 @@ async def lifespan(app: FastAPI):
 
     db = Database(settings)
     await db.create_all()
+    await run_migrations(db, settings)
 
     app.state.settings = settings
     app.state.db = db
     app.state.vault = Vault(settings.vault_key)
     app.state.signer = SessionSigner(settings)
+    app.state.mailer = Mailer(settings)
+    app.state.accounts = AccountService(settings, db.sessionmaker)
+    app.state.login_limiter = FailureLimiter(max_failures=8, window_s=600)  # wrong keys per client
+    app.state.mail_limiter = HitLimiter(limit=5, window_s=3600)  # emails sent per client / account per hour
+    app.state.photo_limiter = HitLimiter(limit=15, window_s=3600)
+    file_sink = FileSink(settings.data_dir / "audit")
+    extra_sinks: list = []
+    if settings.audit_webhook_url:
+        extra_sinks.append(WebhookSink(settings.audit_webhook_url, settings.audit_webhook_secret))
+    if settings.audit_syslog:
+        extra_sinks.append(SyslogSink(settings.audit_syslog))
+    trail = AuditTrail(db.sessionmaker, settings.app_secret, extra_sinks, file_sink)
     app.state.guardrails = Guardrails(
         db.sessionmaker,
         approval_timeout_seconds=settings.approval_timeout_seconds,
         mutating_actions_per_hour=settings.mutating_actions_per_hour,
+        approval_ttl_seconds=settings.approval_ttl_seconds,
+        vault=app.state.vault,
+        trail=trail,
     )
     app.state.router = ModalityRouter(settings, app.state.vault, db.sessionmaker)
     app.state.tools = builtin_registry()
     app.state.guardrails.register(*app.state.tools.policies())
     app.state.hub = realtime.Hub()
+    guardrails = app.state.guardrails
+    guardrails.notify = app.state.hub.broadcast  # tell every device when an approval is decided or runs
+    guardrails.executor = lambda uid, tool, args: run_parked(app.state, uid, tool, args)
     app.state.media = media.MediaStore(settings.data_dir / "media")
     app.state.video_jobs = VideoJobs(app.state.media, app.state.hub.broadcast)
     app.state.docs = DocumentService(
@@ -65,6 +113,8 @@ async def lifespan(app: FastAPI):
     )
     app.state.oauth = OAuthFlows(settings, app.state.vault, db.sessionmaker)
     app.state.connectors = ConnectorManager(settings.connectors_dir, app.state.vault, db.sessionmaker, app.state.oauth)
+    await guardrails.startup()  # seal older audit entries; park approvals left by the previous run
+    sweeper = asyncio.create_task(_sweep_approvals(guardrails))
     await app.state.docs.start()
     await app.state.cloud.start()
     if settings.connectors_enabled:
@@ -73,6 +123,9 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        sweeper.cancel()
+        await asyncio.gather(sweeper, return_exceptions=True)
+        await trail.aclose()
         await app.state.cloud.aclose()
         await app.state.dbs.aclose()
         await app.state.docs.aclose()
@@ -110,10 +163,14 @@ def create_app() -> FastAPI:
         return {"status": "ready"}
 
     app.include_router(auth_routes.router)
+    app.include_router(account_routes.router)
     app.include_router(auth_routes.connectors_router)
     app.include_router(settings_routes.router)
+    app.include_router(approval_routes.router)
+    app.include_router(audit_routes.router)
     app.include_router(connection_routes.router)
     app.include_router(document_routes.router)
+    app.include_router(recording_routes.router)
     app.include_router(help_routes.router)
     app.include_router(media.router)
     app.include_router(realtime.router)

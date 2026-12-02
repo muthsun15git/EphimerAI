@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AudioEngine, type MicFrame } from "@/lib/audio";
+import { type AudioEngine, getAudioEngine, type MicFrame } from "@/lib/audio";
 import { type HelpArticle, wsUrl } from "@/lib/api";
 import { EnergyVad } from "@/lib/vad";
 import { type ConnectionStatus, type ServerEvent, WsClient } from "@/lib/wsClient";
 
 export type AssistantState = "idle" | "listening" | "transcribing" | "thinking" | "speaking";
 
-export type ApprovalState = "pending" | "approved" | "rejected" | "expired";
+export type ApprovalState = "pending" | "approved" | "rejected" | "expired" | "executed" | "failed";
 
 export type CitationSource = { n: number; doc_id: string; title: string; where: string; snippet: string };
 
@@ -26,6 +26,11 @@ export type FeedItem =
       params: Record<string, unknown>;
       expiresAt: string;
       state: ApprovalState;
+      /** nobody answered while the conversation waited, so it sits in the Approvals inbox until it expires */
+      parked?: boolean;
+      /** what happened after approval (the tool's result, or why it failed) */
+      result?: string;
+      note?: string;
     }
   | { kind: "media"; id: string; mediaKind: "image" | "video"; url: string; prompt?: string; model?: string }
   | { kind: "video_job"; id: string; status: string; prompt?: string; error?: string }
@@ -66,9 +71,13 @@ export function useAssistant() {
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string>();
   const [prefs, setPrefsState] = useState<VoicePrefs>({ tts: true, voice: "", language: "" });
+  const [guest, setGuest] = useState(false);
+  const [onboardingStep, setOnboardingStep] = useState("ask");
+  // A command from the server's scripted conversation ("capture" = fire the shutter); `n` makes repeats distinct.
+  const [onboardingCmd, setOnboardingCmd] = useState<{ cmd: string; n: number }>();
 
   const ws = useRef<WsClient>(undefined);
-  const audio = useMemo(() => new AudioEngine(), []);
+  const audio: AudioEngine = useMemo(() => getAudioEngine(), []);
   const vad = useRef(new EnergyVad());
   const ttsRate = useRef(24000);
   const preroll = useRef<Int16Array[]>([]);
@@ -103,6 +112,13 @@ export function useAssistant() {
           setTools(e.tools as string[]);
           setConnected((e.connected as string[]) ?? []);
           setProviders((e.providers as Record<string, string[]>) ?? {});
+          setGuest(!!e.guest);
+          break;
+        case "onboarding":
+          setOnboardingStep(String(e.step));
+          break;
+        case "onboarding_cmd":
+          setOnboardingCmd((c) => ({ cmd: String(e.cmd), n: (c?.n ?? 0) + 1 }));
           break;
         case "status":
           setState(e.state as AssistantState);
@@ -152,15 +168,37 @@ export function useAssistant() {
             params: (e.params as Record<string, unknown>) ?? {},
             expiresAt: String(e.expires_at),
             state: "pending",
+            parked: !!e.parked,
           });
           if (navigator.vibrate) navigator.vibrate(60);
           break;
         case "approval_expired":
           patch("approval", String(e.approval_id), (i) => (i.state === "pending" ? { ...i, state: "expired" } : i));
           break;
-        case "approval_ack":
-          if (!e.ok) patch("approval", String(e.approval_id), (i) => ({ ...i, state: "expired" }));
+        case "approval_parked":
+          patch("approval", String(e.approval_id), (i) => (i.state === "pending" ? { ...i, parked: true, expiresAt: String(e.expires_at ?? i.expiresAt) } : i));
           break;
+        case "approval_update": {
+          // Decided or run from another device or the Approvals inbox.
+          const status = String(e.status) as ApprovalState;
+          patch("approval", String(e.approval_id), (i) => ({
+            ...i,
+            state: status,
+            parked: false,
+            result: e.result ? String(e.result) : i.result,
+            note: e.error ? String(e.error) : i.note,
+          }));
+          break;
+        }
+        case "approval_ack": {
+          const id = String(e.approval_id);
+          if (!e.ok) {
+            patch("approval", id, (i) => ({ ...i, state: "pending", note: String(e.message ?? "That couldn't be answered.") }));
+          } else if (e.status === "executed" || e.status === "failed") {
+            patch("approval", id, (i) => ({ ...i, state: e.status as ApprovalState, parked: false }));
+          }
+          break;
+        }
         case "media":
           upsert({
             kind: "media",
@@ -407,6 +445,20 @@ export function useAssistant() {
 
   const clearFeed = useCallback(() => setFeed([]), []);
 
+  /** Ask the assistant to greet the person (it speaks only if audio is already unlocked, so nothing autoplays). */
+  const greet = useCallback(() => {
+    ws.current?.send({ type: "greet", hour: new Date().getHours(), speak: audio.ctx?.state === "running" });
+  }, [audio]);
+
+  /** A tapped answer in the scripted account setup: yes, no, skip_photo, photo_saved, use_photo, retake. */
+  const onboardingAction = useCallback(
+    async (action: string) => {
+      await audio.unlock().catch(() => undefined);
+      ws.current?.send({ type: "onboarding", action });
+    },
+    [audio],
+  );
+
   return {
     audio,
     connection,
@@ -420,6 +472,11 @@ export function useAssistant() {
     recording,
     micError,
     prefs,
+    guest,
+    onboardingStep,
+    onboardingCmd,
+    greet,
+    onboardingAction,
     sendText,
     sendFrame,
     startPushToTalk,

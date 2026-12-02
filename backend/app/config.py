@@ -42,10 +42,32 @@ class Settings(BaseSettings):
     # Contextual retrieval: an LLM situates each chunk in its document at index time (better recall, small cost).
     docs_contextual: bool = True
 
+    # ---- accounts and sign-in ----
+    # True: ACCESS_CODE is a setup code that only opens a guest session to register an account; people then sign in
+    # with their personal key (emailed to them). False: the old single-owner mode, where ACCESS_CODE signs straight in.
+    require_registration: bool = True
+    # Outgoing mail for access keys. Without it, a new key is shown once on screen instead of being emailed.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""  # e.g. "Claw <no-reply@example.com>"
+    smtp_security: str = "starttls"  # starttls | ssl | none
+    # Camera recordings (kept under the nginx upload limit).
+    recording_max_mb: int = 45
+    recording_quota_mb: int = 2000
+
     # ---- guardrails ----
     session_token_budget: int = 200_000
     session_cost_budget_usd: float = 2.0
+    # How long a conversation waits for a tap before moving on...
     approval_timeout_seconds: int = 300
+    # ...and how long an unanswered approval stays available in the Approvals inbox (parked) before it expires.
+    approval_ttl_seconds: int = 900
+    # Audit trail copies. A JSONL file under DATA_DIR/audit is always written; these add more destinations.
+    audit_webhook_url: str = ""
+    audit_webhook_secret: str = ""
+    audit_syslog: str = ""  # "host:514" (UDP) or a socket path such as /dev/log
     mutating_actions_per_hour: int = 20
 
     # ---- providers (fallbacks) ----

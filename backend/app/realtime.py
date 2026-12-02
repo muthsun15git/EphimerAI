@@ -25,7 +25,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from app.agent.orchestrator import Session
 from app.agent.tools import tool_env
 from app.router.modality_router import PROVIDERS
-from app.security.auth import websocket_user_id
+from app.security.auth import allowed_user_id, websocket_identity
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -78,32 +78,44 @@ class Hub:
 
 @router.websocket("/ws/session")
 async def ws_session(websocket: WebSocket) -> None:
-    user_id = websocket_user_id(websocket)
-    if not user_id:
+    ident = websocket_identity(websocket)
+    if ident is None:
         await websocket.close(code=4401, reason="Not signed in")
         return
+    user_id = allowed_user_id(websocket.app.state.settings, ident)
+    guest = False
+    if user_id is None:
+        if ident.kind != "guest":  # a pre-accounts cookie: sign in again
+            await websocket.close(code=4401, reason="Not signed in")
+            return
+        user_id, guest = ident.user_id, True  # may only run the scripted account setup
     await websocket.accept()
 
     state = websocket.app.state
     hub: Hub = state.hub
     conn = Connection(websocket)
-    session = Session(state, user_id, conn, hub)
+    session = Session(state, user_id, conn, hub, guest=guest)
     hub.add(user_id, conn)
 
     env = await tool_env(state, user_id)
     cfg = env.cfg
+    profile = None if guest else await state.accounts.profile(user_id)
+    # Looked up before `ready` goes out so no database work is left in flight if the device disconnects right away.
+    open_approvals = [] if guest else await state.guardrails.gate.pending_for_user(user_id)
     await conn.send_json({
         "type": "ready",
         "session_id": session.id,
+        "guest": guest,
+        "account": {"registered": not guest, "name": profile["name"] if profile else None, "photo": bool(profile and profile["photo"])},
         "budget": session.budget.snapshot(),
-        "tools": [t.spec.name for t in state.tools.available(env)],
-        "connected": sorted(env.connected),
+        "tools": [] if guest else [t.spec.name for t in state.tools.available(env)],
+        "connected": [] if guest else sorted(env.connected),
         "providers": {
             modality: [p for p, info in PROVIDERS.items() if modality in info.modalities and cfg.configured(p)]
             for modality in ("text", "vision", "stt", "tts", "image", "video")
         },
     })
-    for pending in state.guardrails.gate.pending_for_user(user_id):
+    for pending in open_approvals:
         await conn.send_json(pending.event())
 
     try:

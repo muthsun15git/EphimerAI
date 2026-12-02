@@ -100,3 +100,11 @@ export class AudioEngine {
     this.player?.port.postMessage({ type: "clear" });
   }
 }
+
+let shared: AudioEngine | undefined;
+
+/** One engine for the whole page. The sign-in button unlocks it with its tap, so the greeting can be spoken. */
+export function getAudioEngine(): AudioEngine {
+  shared ??= new AudioEngine();
+  return shared;
+}

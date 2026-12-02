@@ -38,7 +38,17 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
-export type Me = { user_id: string; display_name: string };
+export type Me = {
+  user_id: string;
+  display_name: string;
+  /** false: a guest who still has to set up an account (they only see the onboarding). */
+  registered: boolean;
+  email_hint: string | null;
+  phone: string | null;
+  photo: boolean;
+  /** whether this server can email access keys */
+  mail_enabled: boolean;
+};
 
 export type HelpArticle = {
   id: string;

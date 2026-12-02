@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
 import AuthGate from "@/components/AuthGate";
-import { ApiError, BACKEND_URL, api } from "@/lib/api";
+import { ApiError, BACKEND_URL, type Me, api } from "@/lib/api";
+import { AUTO_CAMERA_KEY } from "@/lib/prefs";
 
 // ---------------------------------------------------------------- types
 
@@ -621,6 +622,147 @@ function ActivityCard() {
 
 // ---------------------------------------------------------------- page
 
+function AccountCard() {
+  const [me, setMe] = useState<Me>();
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string }>();
+  const [newKey, setNewKey] = useState<string>();
+  const [photoVersion, setPhotoVersion] = useState(0);
+  const [autoCamera, setAutoCamera] = useState(true);
+
+  const load = useCallback(() => {
+    api<Me>("/api/auth/me")
+      .then((m) => {
+        setMe(m);
+        setName(m.display_name);
+        setPhone(m.phone ?? "");
+      })
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    load();
+    try {
+      setAutoCamera(localStorage.getItem(AUTO_CAMERA_KEY) !== "off");
+    } catch {
+      /* default on */
+    }
+  }, [load]);
+
+  if (!me) return null;
+  if (!me.email_hint) {
+    return (
+      <Card>
+        <p className="text-sm text-muted">Accounts aren&apos;t enabled on this server, so there is no profile to edit.</p>
+      </Card>
+    );
+  }
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setResult(undefined);
+    try {
+      await fn();
+    } catch (err) {
+      setResult({ ok: false, text: errorText(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card>
+      <div className="flex items-center gap-4">
+        <span className="grid h-16 w-16 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-obsidian font-mono text-xl text-cyan">
+          {me.photo ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={`/api/account/photo?v=${photoVersion}`} alt="" className="h-full w-full object-cover" />
+          ) : (
+            (me.display_name || "?").charAt(0).toUpperCase()
+          )}
+        </span>
+        <div className="min-w-0">
+          <p className="truncate font-medium">{me.display_name}</p>
+          <p className="truncate text-xs text-muted">{me.email_hint}</p>
+          <label className="mt-1 inline-block cursor-pointer text-xs text-cyan underline">
+            {me.photo ? "Change photo" : "Add a photo"}
+            <input
+              type="file"
+              accept="image/*"
+              capture="user"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                void run(async () => {
+                  const body = new FormData();
+                  body.append("file", file);
+                  await api("/api/account/photo", { method: "POST", body });
+                  setPhotoVersion((v) => v + 1);
+                  load();
+                  setResult({ ok: true, text: "Photo updated." });
+                });
+              }}
+            />
+          </label>
+        </div>
+      </div>
+      <Field label="Name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+      <Field label="Phone (optional)" value={phone} type="tel" inputMode="tel" onChange={(e) => setPhone(e.target.value)} />
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="primary"
+          disabled={busy || !name.trim()}
+          onClick={() =>
+            void run(async () => {
+              await api("/api/account", { method: "PATCH", body: JSON.stringify({ name, phone }) });
+              load();
+              setResult({ ok: true, text: "Saved." });
+            })
+          }
+        >
+          Save profile
+        </Button>
+        <Button
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              if (!window.confirm("Get a new access key? Your current key stops working once the new one is created.")) return;
+              const r = await api<{ status: "emailed" | "shown"; email_hint: string; key: string | null }>("/api/account/rotate-key", { method: "POST" });
+              if (r.key) setNewKey(r.key);
+              setResult({ ok: true, text: r.status === "emailed" ? `A new key was emailed to ${r.email_hint}. Your old key no longer works.` : "Your new key is shown below. Copy it now; it won't be shown again." });
+            })
+          }
+        >
+          Get a new access key
+        </Button>
+      </div>
+      {newKey && <p className="rounded-lg bg-obsidian px-3 py-3 font-mono break-all text-cyan select-all">{newKey}</p>}
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={autoCamera}
+          onChange={(e) => {
+            setAutoCamera(e.target.checked);
+            try {
+              localStorage.setItem(AUTO_CAMERA_KEY, e.target.checked ? "on" : "off");
+            } catch {
+              /* lasts for this session only */
+            }
+          }}
+        />
+        <span>
+          Open the camera in selfie view when I sign in on my phone
+          <span className="block text-[11px] text-muted">The camera is only shared with the assistant when you tap the shutter or turn on Live.</span>
+        </span>
+      </label>
+      <Result value={result} />
+    </Card>
+  );
+}
+
 function SettingsPage() {
   const [providers, setProviders] = useState<ProvidersResponse>();
   const [accounts, setAccounts] = useState<Account[]>();
@@ -669,6 +811,10 @@ function SettingsPage() {
         <p className={`rounded-lg border px-3 py-2 text-sm ${banner.ok ? "border-ok/40 bg-ok/10 text-ok" : "border-danger/40 bg-danger/10 text-danger"}`}>{banner.text}</p>
       )}
 
+      <Section id="account" title="My account" description="Your profile, photo and access key.">
+        <AccountCard />
+      </Section>
+
       <Section id="providers" title="AI providers" description="Paste API keys here; they're encrypted on your server. Keys in .env work too, but keys saved here take priority.">
         <div className="space-y-3">{providers?.providers.map((p) => <ProviderCard key={p.name} provider={p} onChange={load} />)}</div>
       </Section>
@@ -706,7 +852,19 @@ function SettingsPage() {
         <VoiceCard />
       </Section>
 
-      <Section id="activity" title="Recent actions" description="Every external action the assistant attempted, with your decision.">
+      <Section
+        id="activity"
+        title="Recent actions"
+        description={
+          <>
+            Every external action the assistant attempted, with your decision.{" "}
+            <Link href="/activity/" className="text-cyan underline">
+              Open the full activity log
+            </Link>{" "}
+            to search, export and verify it.
+          </>
+        }
+      >
         <ActivityCard />
       </Section>
     </main>

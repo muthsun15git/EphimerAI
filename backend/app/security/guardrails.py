@@ -13,20 +13,34 @@ enforces, in order:
 """
 
 import asyncio
+import logging
+import os
 import re
 import time
-import uuid
 from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.models import AuditLog
+from app.security.approvals import (
+    CANCELLED,
+    EXECUTED,
+    EXPIRED,
+    FAILED,
+    PENDING,
+    REJECTED,
+    ApprovalIntegrityError,
+    ApprovalStore,
+    ApprovalView,
+)
+from app.security.audit import AuditTrail
+from app.security.vault import Vault
 
+log = logging.getLogger(__name__)
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 
 
@@ -111,95 +125,79 @@ class RateLimiter:
 
 
 @dataclass
-class PendingApproval:
+class _Live:
+    """A conversation currently waiting on this approval."""
+
     id: str
     user_id: str
-    session_id: str
-    action: str
-    label: str
-    summary: str
     params: dict[str, Any]
-    expires_at: datetime
     future: asyncio.Future = field(repr=False)
-
-    def event(self) -> dict[str, Any]:
-        return {
-            "type": "approval_required",
-            "approval_id": self.id,
-            "action": self.action,
-            "label": self.label,
-            "summary": self.summary,
-            "params": self.params,
-            "expires_at": self.expires_at.isoformat(),
-        }
 
 
 class ApprovalGate:
-    def __init__(self, timeout_seconds: float):
+    """Asks the person, and waits while the conversation is open. The record itself lives in the ApprovalStore."""
+
+    def __init__(self, store: ApprovalStore, timeout_seconds: float, ttl_seconds: float):
+        self.store = store
         self.timeout_seconds = timeout_seconds
-        self._pending: dict[str, PendingApproval] = {}
+        self.ttl_seconds = max(ttl_seconds, timeout_seconds)
+        self._live: dict[str, _Live] = {}
 
     async def request(
-        self,
-        *,
-        user_id: str,
-        session_id: str,
-        action: str,
-        label: str,
-        summary: str,
-        params: dict[str, Any],
-        emit: Emit,
-    ) -> tuple[Decision, dict[str, Any]]:
-        pending = PendingApproval(
-            id=uuid.uuid4().hex,
-            user_id=user_id,
-            session_id=session_id,
-            action=action,
-            label=label,
-            summary=summary,
-            params=params,
-            expires_at=datetime.now(UTC) + timedelta(seconds=self.timeout_seconds),
-            future=asyncio.get_running_loop().create_future(),
-        )
-        self._pending[pending.id] = pending
+        self, *, user_id: str, session_id: str, action: str, label: str, summary: str, params: dict[str, Any], emit: Emit,
+    ) -> tuple[Decision, dict[str, Any], ApprovalView]:
+        view = await self.store.create(user_id=user_id, session_id=session_id, tool=action, label=label, summary=summary,
+                                       args=params, ttl_seconds=self.ttl_seconds)
+        live = _Live(view.id, user_id, params, asyncio.get_running_loop().create_future())
+        self._live[view.id] = live
         try:
             # If this socket is gone the card is re-sent when any device reconnects.
-            await _safe_emit(emit, pending.event())
-            return await asyncio.wait_for(pending.future, self.timeout_seconds)
+            await _safe_emit(emit, view.event())
+            decision, final = await asyncio.wait_for(live.future, self.timeout_seconds)
+            return decision, final, view
         except TimeoutError:
-            await _safe_emit(emit, {"type": "approval_expired", "approval_id": pending.id})
-            return Decision.TIMEOUT, params
+            if self.ttl_seconds > self.timeout_seconds:
+                # Nobody answered while the conversation was waiting. The action is kept (parked) in the Approvals
+                # inbox, where it can still be approved until it expires; the conversation just moves on.
+                await self.store.mark_parked(view.id)
+                await _safe_emit(emit, {"type": "approval_parked", "approval_id": view.id, "expires_at": view.expires_at.isoformat()})
+            else:
+                await self.store.transition(view.id, (PENDING,), EXPIRED)
+                await _safe_emit(emit, {"type": "approval_expired", "approval_id": view.id})
+            return Decision.TIMEOUT, params, view
         except asyncio.CancelledError:
-            # The turn was interrupted: withdraw the card from every device.
-            await _safe_emit(emit, {"type": "approval_expired", "approval_id": pending.id})
+            # The turn was interrupted: the person changed their mind, so withdraw it everywhere.
+            await self.store.transition(view.id, (PENDING,), CANCELLED)
+            await _safe_emit(emit, {"type": "approval_expired", "approval_id": view.id})
             raise
         finally:
-            self._pending.pop(pending.id, None)
+            self._live.pop(view.id, None)
 
-    def resolve(
-        self,
-        approval_id: str,
-        user_id: str,
-        approved: bool,
-        edited_params: dict[str, Any] | None = None,
-    ) -> bool:
-        """Resolve a pending approval. Only the owning user may resolve it.
+    def is_live(self, approval_id: str) -> bool:
+        return approval_id in self._live
 
-        `edited_params` lets the user tweak values on the card (e.g. fix an
-        email body) but may only change keys the agent originally proposed.
-        """
-        pending = self._pending.get(approval_id)
-        if pending is None or pending.user_id != user_id or pending.future.done():
+    @staticmethod
+    def merge_edits(original: dict[str, Any], edited: dict[str, Any] | None) -> dict[str, Any]:
+        """Edits on the card may change only the keys the assistant originally proposed."""
+        if not edited:
+            return original
+        return {**original, **{k: v for k, v in edited.items() if k in original}}
+
+    async def resolve(self, approval_id: str, user_id: str, approved: bool, edited_params: dict[str, Any] | None = None) -> bool:
+        """Answer an approval the conversation is still waiting on. Only the owner may; False if it isn't live."""
+        live = self._live.get(approval_id)
+        if live is None or live.user_id != user_id or live.future.done():
             return False
-        params = pending.params
-        if approved and edited_params:
-            params = {**params, **{k: v for k, v in edited_params.items() if k in params}}
-        pending.future.set_result((Decision.APPROVED if approved else Decision.REJECTED, params))
+        params = self.merge_edits(live.params, edited_params) if approved else live.params
+        row = await self.store.get(approval_id, user_id)
+        if row is None or not await self.store.decide(row, approved, params):
+            return False  # another device answered first
+        live.future.set_result((Decision.APPROVED if approved else Decision.REJECTED, params))
         return True
 
-    def pending_for_user(self, user_id: str) -> list[PendingApproval]:
-        """Used to re-send open approval cards when a device (re)connects."""
-        return [p for p in self._pending.values() if p.user_id == user_id and not p.future.done()]
+    async def pending_for_user(self, user_id: str) -> list[ApprovalView]:
+        """Open approvals (live or parked), used to re-send their cards when a device (re)connects."""
+        return await self.store.pending_for_user(user_id)
 
 
 # ---------------------------------------------------------------- facade
@@ -214,6 +212,10 @@ class ActionContext:
     enabled_scopes: set[str]
 
 
+# Runs an approved action with no conversation attached: (user_id, tool, arguments) -> result text.
+ParkedExecutor = Callable[[str, str, dict[str, Any]], Awaitable[Any]]
+
+
 class Guardrails:
     def __init__(
         self,
@@ -221,12 +223,20 @@ class Guardrails:
         *,
         approval_timeout_seconds: float,
         mutating_actions_per_hour: int,
+        approval_ttl_seconds: float = 900,
+        vault: Vault | None = None,
+        trail: AuditTrail | None = None,
     ):
         self._sessionmaker = sessionmaker
-        self.gate = ApprovalGate(approval_timeout_seconds)
+        # Without a vault (tests) approvals are still stored, encrypted with a key that lives only for this process.
+        self.store = ApprovalStore(sessionmaker, vault or Vault(Vault.generate_key()))
+        self.gate = ApprovalGate(self.store, approval_timeout_seconds, approval_ttl_seconds)
+        self.trail = trail or AuditTrail(sessionmaker, os.urandom(32))
         self.rate_limiter = RateLimiter()
         self.mutating_actions_per_hour = mutating_actions_per_hour
         self._policies: dict[str, ToolPolicy] = {}
+        self.executor: ParkedExecutor | None = None  # set by the app: runs approved parked actions
+        self.notify: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None  # (user_id, event) -> every device
 
     def register(self, *policies: ToolPolicy) -> None:
         for policy in policies:
@@ -255,6 +265,7 @@ class Guardrails:
             raise
 
         decision = Decision.AUTO
+        approval_id: str | None = None
         if policy.mutating:
             key = f"{ctx.user_id}:mutating"
             if not self.rate_limiter.allow(key, self.mutating_actions_per_hour, 3600):
@@ -262,7 +273,7 @@ class Guardrails:
                     ctx, tool, params,
                     f"Rate limit reached ({self.mutating_actions_per_hour} actions per hour).",
                 )
-            decision, params = await self.gate.request(
+            decision, params, view = await self.gate.request(
                 user_id=ctx.user_id,
                 session_id=ctx.session_id,
                 action=tool,
@@ -271,20 +282,111 @@ class Guardrails:
                 params=params,
                 emit=ctx.emit,
             )
+            approval_id = view.id
             if decision is not Decision.APPROVED:
-                reason = "The user rejected this action." if decision is Decision.REJECTED else (
-                    "The approval request expired before the user responded."
-                )
-                await self.audit(ctx, tool, decision, "skipped", params, reason)
+                if decision is Decision.REJECTED:
+                    reason, status = "The user rejected this action.", "skipped"
+                elif self.gate.ttl_seconds > self.gate.timeout_seconds:
+                    until = view.expires_at.astimezone().strftime("%H:%M")
+                    reason, status = (
+                        "The user hasn't answered yet. The action is saved in their Approvals inbox and will run only if "
+                        f"they approve it there before {until}. Do not retry or ask again; just tell them briefly.", "parked")
+                else:
+                    reason, status = "The approval request expired before the user responded.", "expired"
+                await self.audit(ctx, tool, decision, status, params, reason, approval_id=approval_id)
                 raise ActionDenied(reason, decision)
 
         try:
             result = await execute(params)
         except Exception as exc:
-            await self.audit(ctx, tool, decision, "error", params, f"{type(exc).__name__}: {exc}")
+            await self.audit(ctx, tool, decision, "error", params, f"{type(exc).__name__}: {exc}", approval_id=approval_id)
+            if approval_id:
+                await self.store.finish(approval_id, ok=False, error=f"{type(exc).__name__}: {exc}")
             raise
-        await self.audit(ctx, tool, decision, "ok", params)
+        await self.audit(ctx, tool, decision, "ok", params, approval_id=approval_id)
+        if approval_id:
+            await self.store.finish(approval_id, ok=True, result=str(result))
         return result
+
+    async def decide_parked(self, approval_id: str, user_id: str, approved: bool,
+                            edited_params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Answer an approval whose conversation is no longer waiting (parked, or left over from a restart).
+
+        Approving runs the action right now with the person's own credentials; rejecting just closes it. Every path
+        writes to the audit trail and notifies the person's devices.
+        """
+        if self.gate.is_live(approval_id):  # a conversation is still waiting: it handles the answer
+            ok = await self.gate.resolve(approval_id, user_id, approved, edited_params)
+            return {"ok": ok, "status": ("approved" if approved else "rejected") if ok else "unavailable"}
+        row = await self.store.get(approval_id, user_id)
+        if row is None:
+            return {"ok": False, "error": "not_found", "message": "That approval wasn't found."}
+        if row.status != PENDING:
+            return {"ok": False, "error": "already_decided", "message": f"This approval is already {row.status}."}
+        if row.expires_at.replace(tzinfo=row.expires_at.tzinfo or UTC) <= datetime.now(UTC):
+            if await self.store.transition(row.id, (PENDING,), EXPIRED):
+                await self._audit_for(user_id, row.session_id, row.tool, Decision.TIMEOUT, "expired", None, "Expired before it was answered.", row.id)
+            return {"ok": False, "error": "expired", "message": "This approval has expired."}
+        try:
+            args = self.store.load_args(row)
+        except ApprovalIntegrityError as exc:
+            await self.store.transition(row.id, (PENDING,), FAILED, error=str(exc), decided_at=datetime.now(UTC))
+            await self._audit_for(user_id, row.session_id, row.tool, Decision.DENIED, "skipped", None, f"Integrity check failed: {exc}", row.id)
+            return {"ok": False, "error": "integrity", "message": "This approval was modified and can't be run."}
+
+        params = self.gate.merge_edits(args, edited_params) if approved else args
+        if not await self.store.decide(row, approved, params):
+            return {"ok": False, "error": "already_decided", "message": "Someone else just answered this approval."}
+        if not approved:
+            await self._audit_for(user_id, row.session_id, row.tool, Decision.REJECTED, "skipped", params, "Rejected from the Approvals inbox.", row.id)
+            await self._tell(user_id, {"type": "approval_update", "approval_id": row.id, "status": REJECTED})
+            return {"ok": True, "status": REJECTED}
+
+        policy = self._policies.get(row.tool)
+        problem = None
+        if policy is None or self.executor is None:
+            problem = f"'{row.tool}' can't be run right now."
+        elif not self.rate_limiter.allow(f"{user_id}:mutating", self.mutating_actions_per_hour, 3600):
+            problem = f"Rate limit reached ({self.mutating_actions_per_hour} actions per hour)."
+        result: Any = None
+        if problem is None:
+            try:
+                result = await self.executor(user_id, row.tool, params)
+            except ActionDenied as exc:
+                problem = str(exc)
+            except GuardrailError as exc:
+                problem = str(exc)
+            except Exception as exc:
+                problem = f"{type(exc).__name__}: {exc}"
+        if problem is not None:
+            await self.store.finish(row.id, ok=False, error=problem)
+            await self._audit_for(user_id, row.session_id, row.tool, Decision.APPROVED, "error", params, problem, row.id)
+            await self._tell(user_id, {"type": "approval_update", "approval_id": row.id, "status": FAILED, "error": problem})
+            return {"ok": True, "status": FAILED, "error": problem}
+        await self.store.finish(row.id, ok=True, result=str(result))
+        await self._audit_for(user_id, row.session_id, row.tool, Decision.APPROVED, "ok", params, "Approved from the Approvals inbox.", row.id)
+        await self._tell(user_id, {"type": "approval_update", "approval_id": row.id, "status": EXECUTED, "result": str(result)[:500]})
+        return {"ok": True, "status": EXECUTED, "result": str(result)[:500]}
+
+    async def sweep(self) -> int:
+        """Close approvals that ran out of time (run periodically). Returns how many."""
+        expired = await self.store.expire_due()
+        for v in expired:
+            await self._audit_for(v.user_id, v.session_id, v.tool, Decision.TIMEOUT, "expired", None, "Expired before it was answered.", v.id)
+            await self._tell(v.user_id, {"type": "approval_expired", "approval_id": v.id})
+        return len(expired)
+
+    async def startup(self) -> None:
+        """Run once at startup: seal the older audit entries, and park approvals left by the previous run."""
+        await self.trail.seal_legacy()
+        parked = await self.store.park_orphans()
+        if parked:
+            log.info("%d approval(s) from before the restart are waiting in the Approvals inbox", parked)
+        await self.sweep()
+
+    async def _tell(self, user_id: str, event: dict[str, Any]) -> None:
+        if self.notify is not None:
+            await _safe_notify(self.notify, user_id, event)
 
     async def _deny(self, ctx: ActionContext, tool: str, params: dict[str, Any], reason: str):
         await self.audit(ctx, tool, Decision.DENIED, "skipped", params, reason)
@@ -301,22 +403,18 @@ class Guardrails:
         *,
         tokens: int = 0,
         cost_usd: float = 0.0,
+        approval_id: str | None = None,
     ) -> None:
-        async with self._sessionmaker() as db:
-            db.add(
-                AuditLog(
-                    user_id=ctx.user_id,
-                    session_id=ctx.session_id,
-                    action=action,
-                    decision=decision.value,
-                    status=status,
-                    params=redact(params or {}),
-                    detail=detail,
-                    tokens=tokens,
-                    cost_usd=cost_usd,
-                )
-            )
-            await db.commit()
+        await self._audit_for(ctx.user_id, ctx.session_id, action, decision, status, params, detail, approval_id,
+                              tokens=tokens, cost_usd=cost_usd)
+
+    async def _audit_for(self, user_id: str, session_id: str | None, action: str, decision: Decision, status: str,
+                         params: dict[str, Any] | None, detail: str | None, approval_id: str | None = None, *,
+                         tokens: int = 0, cost_usd: float = 0.0) -> None:
+        await self.trail.write(
+            user_id=user_id, session_id=session_id, action=action, decision=decision.value, status=status,
+            params=redact(params or {}), detail=detail, tokens=tokens, cost_usd=cost_usd, approval_id=approval_id,
+        )
 
 
 # ---------------------------------------------------------------- helpers
@@ -343,3 +441,10 @@ async def _safe_emit(emit: Emit, event: dict[str, Any]) -> None:
         await emit(event)
     except Exception:  # the socket may already be gone; the timeout still stands
         pass
+
+
+async def _safe_notify(notify: Callable[[str, dict[str, Any]], Awaitable[None]], user_id: str, event: dict[str, Any]) -> None:
+    try:
+        await notify(user_id, event)
+    except Exception:
+        log.debug("notify failed", exc_info=True)
