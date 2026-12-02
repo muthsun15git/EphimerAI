@@ -53,7 +53,7 @@ async def overview(request: Request, who: Principal = Depends(principal)) -> dic
         from app.models import Organization
 
         org = await db.get(Organization, who.org_id)
-    return {"name": org.name if org else "", "role": who.role, "department": who.department, "is_admin": who.is_admin,
+    return {"id": who.org_id, "name": org.name if org else "", "role": who.role, "department": who.department, "is_admin": who.is_admin,
             "limits": {"session_tokens": lim.session_tokens, "session_cost_usd": lim.session_cost_usd, "actions_per_hour": lim.actions_per_hour}}
 
 

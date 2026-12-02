@@ -253,9 +253,151 @@ function Limits({ flash }: { flash: (ok: boolean, text: string) => void }) {
   );
 }
 
+type Pack = {
+  id: string;
+  name: string;
+  source: "builtin" | "org";
+  version: number;
+  department: string;
+  description: string;
+  allowed_roles: string[];
+  sensitivity: string;
+  history: string[];
+};
+type Dry = { tools: { tool: string; scope: string; approval: boolean }[]; approvals: string[]; prompt_preview: string };
+
+const NEW_MD = `---
+id: legal
+name: Legal
+icon: file
+department: Legal
+description: "Contract questions answered from your documents."
+keywords: [contract, clause, nda]
+examples:
+  - Does this contract have an NDA clause
+---
+Be careful and cite the clause number. Never give legal advice; say when a lawyer should look.
+`;
+const NEW_POLICY = `version: 1
+allowed_tools: ["scope:documents", "scope:cloud"]
+approvals: [write_cloud_file]
+sensitivity: internal
+`;
+
+function Roles({ flash }: { flash: (ok: boolean, text: string) => void }) {
+  const [data, setData] = useState<{ packs: Pack[]; problems: { pack: string; error: string }[] }>();
+  const [md, setMd] = useState(NEW_MD);
+  const [pol, setPol] = useState(NEW_POLICY);
+  const [dry, setDry] = useState<Dry>();
+  const [problem, setProblem] = useState<string>();
+  const load = useCallback(() => {
+    api<{ packs: Pack[]; problems: { pack: string; error: string }[] }>("/api/org/skills").then(setData).catch((e) => flash(false, errorText(e)));
+  }, [flash]);
+  useEffect(load, [load]);
+
+  const edit = async (id: string) => {
+    try {
+      const s = await api<{ skill_md: string; policy_yaml: string }>(`/api/org/skills/${id}/source`);
+      setMd(s.skill_md);
+      setPol(s.policy_yaml);
+      setDry(undefined);
+      setProblem(undefined);
+    } catch (e) {
+      flash(false, errorText(e));
+    }
+  };
+  const check = async () => {
+    setDry(undefined);
+    setProblem(undefined);
+    try {
+      setDry(await api<Dry>("/api/org/skills/validate", { method: "POST", body: JSON.stringify({ skill_md: md, policy_yaml: pol }) }));
+    } catch (e) {
+      setProblem(errorText(e));
+    }
+  };
+  const publish = async () => {
+    try {
+      await api("/api/org/skills", { method: "PUT", body: JSON.stringify({ skill_md: md, policy_yaml: pol }) });
+      flash(true, "Published. People get it the next time they open the assistant.");
+      setProblem(undefined);
+    } catch (e) {
+      setProblem(errorText(e));
+    }
+    load();
+  };
+  const remove = async (id: string) => {
+    try {
+      await api(`/api/org/skills/${id}`, { method: "DELETE" });
+      flash(true, "Removed.");
+    } catch (e) {
+      flash(false, errorText(e));
+    }
+    load();
+  };
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted">
+        A role is a short set of instructions plus what it may do. Built-in roles can be copied but not changed. Who may use each role is set under Rules &amp; limits (<code className="font-mono">skills</code>).
+      </p>
+      <ul className="space-y-2">
+        {(data?.packs ?? []).map((p) => (
+          <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-charcoal p-3 text-sm">
+            <span className="font-medium">{p.name}</span>
+            <span className="font-mono text-[10px] text-muted uppercase">{p.source === "builtin" ? "built in" : `custom v${p.version}`}</span>
+            <span className="text-xs text-muted">{p.description}</span>
+            <span className="ml-auto flex gap-2">
+              <button type="button" className={button} onClick={() => void edit(p.id)}>
+                {p.source === "builtin" ? "Copy" : "Edit"}
+              </button>
+              {p.source === "org" && (
+                <button type="button" className={button} onClick={() => void remove(p.id)}>
+                  Remove
+                </button>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {data?.problems.map((p) => (
+        <p key={p.pack} className="rounded-lg border border-danger/50 p-2 text-xs text-danger">
+          {p.pack}: {p.error}
+        </p>
+      ))}
+      <div className="space-y-3 rounded-xl border border-line bg-charcoal p-3">
+        <label className="block text-xs text-muted">
+          SKILL.md (who the role is and how it works)
+          <textarea className={`${input} h-56 font-mono text-xs`} value={md} onChange={(e) => setMd(e.target.value)} spellCheck={false} />
+        </label>
+        <label className="block text-xs text-muted">
+          policy.yaml (what it may do)
+          <textarea className={`${input} h-32 font-mono text-xs`} value={pol} onChange={(e) => setPol(e.target.value)} spellCheck={false} />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={button} onClick={() => void check()}>
+            Check
+          </button>
+          <button type="button" className={`${button} border-cyan text-cyan`} onClick={() => void publish()}>
+            Publish
+          </button>
+        </div>
+        {problem && <p className="rounded-lg border border-danger/50 p-2 text-sm text-danger">{problem}</p>}
+        {dry && (
+          <div className="space-y-1 rounded-lg border border-ok/40 p-2 text-sm">
+            <p className="text-ok">Looks good. This role can use {dry.tools.length} tools:</p>
+            <p className="font-mono text-xs break-words text-muted">
+              {dry.tools.map((t) => t.tool + (t.approval ? " (asks first)" : "")).join(", ")}
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function TeamPage() {
   const [org, setOrg] = useState<Org>();
-  const [tab, setTab] = useState<"members" | "invites" | "limits">("members");
+  const [tab, setTab] = useState<"members" | "invites" | "roles" | "limits">("members");
   const [message, setMessage] = useState<{ ok: boolean; text: string }>();
   const flash = useCallback((ok: boolean, text: string) => setMessage({ ok, text }), []);
 
@@ -280,7 +422,7 @@ function TeamPage() {
       {org?.is_admin && (
         <>
           <div className="flex gap-2" role="tablist">
-            {(["members", "invites", "limits"] as const).map((t) => (
+            {(["members", "invites", "roles", "limits"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -300,6 +442,7 @@ function TeamPage() {
           )}
           {tab === "members" && <Members org={org} flash={flash} />}
           {tab === "invites" && <Invites org={org} flash={flash} />}
+          {tab === "roles" && <Roles flash={flash} />}
           {tab === "limits" && <Limits flash={flash} />}
         </>
       )}

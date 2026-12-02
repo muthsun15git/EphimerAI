@@ -18,6 +18,7 @@ from collections import deque
 from typing import TYPE_CHECKING, Any
 
 from app.agent.prompts import build_system_prompt
+from app.agent.roles import RolesMixin
 from app.agent.tools import ToolContext, ToolRegistry, tool_env
 from app.agent.voice import SentenceChunker, pcm16_stats, pcm16_to_wav, speakable
 from app.onboarding import GUEST_GREETING, Move, Onboarding, greeting_for, interpret
@@ -54,7 +55,7 @@ GUEST_MESSAGES = {"ping", "settings", "greet", "onboarding", "text", "audio_star
 GUEST_MAX_TURNS = 30  # spoken/typed replies per guest session, to cap speech-provider use
 
 
-class Session:
+class Session(RolesMixin):
     def __init__(self, state: Any, user_id: str, conn: "Connection", hub: "Hub", *, guest: bool = False,
                  principal: Any = None, limits: Any = None):
         self.state = state
@@ -122,6 +123,9 @@ class Session:
             self.start_scripted(self._greet(msg.get("hour"), bool(msg.get("speak", True))))
         elif kind == "onboarding":
             self.start_scripted(self._onboarding_action(str(msg.get("action", ""))))
+        elif kind == "skill":
+            if await self.set_skill(str(msg.get("skill", ""))[:40]) is None and msg.get("skill") != "auto":
+                await self._error("unknown_role", "That role isn't available to you.")
         elif kind == "frame":
             await self._on_frame(msg)
         elif kind == "interrupt":
@@ -326,9 +330,15 @@ class Session:
         return transcript.text
 
     async def _respond(self, turn_id: str, text: str) -> None:
+        spoken = await self.route_by_words(text)
+        if spoken is not None:  # a request to change role: do it and say so, no model call needed
+            await self._say(spoken, turn_id=turn_id)
+            return
         tools = self.tools.available(await tool_env(self.state, self.user_id))
+        if self.skill is not None:
+            tools = [t for t in tools if self.skill.offers(t.policy.name, t.policy.scope)]
         specs = [t.spec for t in tools]
-        system = build_system_prompt([s.name for s in specs])
+        system = build_system_prompt([s.name for s in specs], self.skill.prompt_section() if self.skill else "")
 
         user_parts: list[Any] = []
         frame = self._take_frame()
@@ -413,7 +423,7 @@ class Session:
         actx = ActionContext(
             user_id=self.user_id, session_id=self.id, budget=self.budget,
             emit=lambda event: self.hub.broadcast(self.user_id, event), enabled_scopes=scopes,
-            principal=self.principal, actions_per_hour=self.actions_per_hour,
+            principal=self.principal, actions_per_hour=self.actions_per_hour, skill=self.skill,
         )
         tctx = ToolContext(
             user_id=self.user_id, session_id=self.id, router=self.state.router, media=self.state.media,

@@ -45,6 +45,9 @@ log = logging.getLogger(__name__)
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 
 
+_STRICT = {Effect.ALLOW: 0, Effect.REQUIRE_APPROVAL: 1, Effect.DENY: 2}
+
+
 class Decision(StrEnum):
     AUTO = "auto"
     APPROVED = "approved"
@@ -213,6 +216,7 @@ class ActionContext:
     enabled_scopes: set[str]
     principal: Any = None  # app.policy.Principal; None means no organisation rules apply (tests, background jobs)
     actions_per_hour: int | None = None  # this person's limit; the server-wide setting when unset
+    skill: Any = None  # the active role pack: may narrow the tools, never widen them
 
 
 # Runs an approved action with no conversation attached: (user_id, tool, arguments) -> result text.
@@ -270,6 +274,10 @@ class Guardrails:
             raise
 
         verdict = await self._org_verdict(ctx.principal, policy)
+        if ctx.skill is not None:
+            by_role = ctx.skill.check(tool, policy.scope)
+            if _STRICT[by_role.effect] > _STRICT[verdict.effect]:
+                verdict = by_role
         if not verdict.allowed:
             await self._deny(ctx, tool, params, verdict.reason)
 

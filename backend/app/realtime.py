@@ -100,6 +100,7 @@ async def ws_session(websocket: WebSocket) -> None:
     who = None if guest else await state.orgs.principal(user_id)
     limits = None if guest else await state.orgs.limits(who)
     session = Session(state, user_id, conn, hub, guest=guest, principal=who, limits=limits)
+    await session.init_skill()
     hub.add(user_id, conn)
 
     env = await tool_env(state, user_id)
@@ -113,6 +114,9 @@ async def ws_session(websocket: WebSocket) -> None:
         "guest": guest,
         "account": {"registered": not guest, "name": profile["name"] if profile else None, "photo": bool(profile and profile["photo"])},
         "budget": session.budget.snapshot(),
+        "skill": session.skill.public() if session.skill else None,
+        "skill_mode": session.skill_mode,
+        "skills": [s.public() for s in await session.available_skills()],
         "tools": [] if guest else [t.spec.name for t in state.tools.available(env)],
         "connected": [] if guest else sorted(env.connected),
         "providers": {

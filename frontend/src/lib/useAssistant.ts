@@ -37,6 +37,7 @@ export type FeedItem =
   | { kind: "help"; id: string; topic: string; articles: HelpArticle[] }
   | { kind: "citations"; id: string; query: string; sources: CitationSource[] }
   | { kind: "table"; id: string; title: string; sql: string; columns: string[]; rows: (string | number | boolean | null)[][]; truncated: boolean }
+  | { kind: "notice"; id: string; text: string }
   | { kind: "error"; id: string; message: string };
 
 export type Budget = { tokens_used: number; token_limit: number; cost_used_usd: number; cost_limit_usd: number };
@@ -57,7 +58,10 @@ function loadPrefs(): VoicePrefs {
 }
 
 let localId = 0;
+const ROLE_KEY = "claw.role";
 const nextId = (prefix: string) => `${prefix}-${Date.now()}-${localId++}`;
+
+export type RoleInfo = { id: string; name: string; icon: string; department: string; description: string; examples: string[]; sensitivity: string };
 
 export function useAssistant() {
   const [connection, setConnection] = useState<ConnectionStatus>("connecting");
@@ -65,6 +69,9 @@ export function useAssistant() {
   const [feed, setFeed] = useState<FeedItem[]>([]);
   const [budget, setBudget] = useState<Budget>();
   const [tools, setTools] = useState<string[]>([]);
+  const [roles, setRoles] = useState<RoleInfo[]>([]);
+  const [role, setRole] = useState<RoleInfo | null>(null);
+  const [roleMode, setRoleMode] = useState<"auto" | "manual">("manual");
   const [connected, setConnected] = useState<string[]>([]);
   const [providers, setProviders] = useState<Record<string, string[]>>({});
   const [vadOn, setVadOn] = useState(false);
@@ -111,6 +118,9 @@ export function useAssistant() {
           setBudget(e.budget as Budget);
           setTools(e.tools as string[]);
           setConnected((e.connected as string[]) ?? []);
+          setRoles((e.skills as RoleInfo[]) ?? []);
+          setRole((e.skill as RoleInfo | null) ?? null);
+          setRoleMode((e.skill_mode as "auto" | "manual") ?? "manual");
           setProviders((e.providers as Record<string, string[]>) ?? {});
           setGuest(!!e.guest);
           break;
@@ -234,6 +244,14 @@ export function useAssistant() {
         case "tts_start":
           ttsRate.current = Number(e.sample_rate) || 24000;
           break;
+        case "skill_changed":
+          setRoles((e.skills as RoleInfo[]) ?? []);
+          setRole((e.skill as RoleInfo | null) ?? null);
+          setRoleMode((e.mode as "auto" | "manual") ?? "manual");
+          break;
+        case "notice":
+          upsert({ kind: "notice", id: nextId("note"), text: String(e.text) });
+          break;
         case "tts_stop":
           audio.stopPlayback();
           break;
@@ -254,6 +272,12 @@ export function useAssistant() {
       if (status === "open") {
         const p = loadPrefs();
         client.send({ type: "settings", tts: p.tts, voice: p.voice || undefined, language: p.language || undefined });
+        try {
+          const saved = localStorage.getItem(ROLE_KEY); // the person's last choice of role comes back with them
+          if (saved && saved !== "general") client.send({ type: "skill", skill: saved });
+        } catch {
+          /* storage unavailable */
+        }
       }
     });
     const offEvent = client.onEvent(handleEvent);
@@ -459,7 +483,20 @@ export function useAssistant() {
     [audio],
   );
 
+  const chooseRole = useCallback((choice: string) => {
+    try {
+      localStorage.setItem(ROLE_KEY, choice);
+    } catch {
+      /* storage unavailable */
+    }
+    ws.current?.send({ type: "skill", skill: choice });
+  }, []);
+
   return {
+    roles,
+    role,
+    roleMode,
+    chooseRole,
     audio,
     connection,
     state: recording ? "listening" : state,

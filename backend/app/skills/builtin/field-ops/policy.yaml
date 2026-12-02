@@ -1,0 +1,9 @@
+version: 1
+allowed_tools: ["scope:erp", "scope:documents", "scope:cloud", "scope:database", "generate_image"]
+approvals: [create_erp_draft_document, write_cloud_file]
+connections: [erp]
+sensitivity: internal
+budget:
+  actions_per_hour: 30
+memory:
+  carry_history: true

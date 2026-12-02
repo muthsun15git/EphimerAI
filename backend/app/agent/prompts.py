@@ -24,6 +24,7 @@ Tools:
 """
 
 
-def build_system_prompt(tool_names: list[str]) -> str:
+def build_system_prompt(tool_names: list[str], role_section: str = "") -> str:
     tools = ", ".join(sorted(tool_names)) if tool_names else "none"
-    return f"{BASE}\nAvailable tools this session: {tools}.\nToday's date: {date.today().isoformat()}."
+    role = f"\n{role_section}\n" if role_section else ""
+    return f"{BASE}{role}\nAvailable tools this session: {tools}.\nToday's date: {date.today().isoformat()}."

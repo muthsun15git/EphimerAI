@@ -75,6 +75,8 @@ class Policy:
     budgets_roles: dict[str, dict[str, float]] = field(default_factory=dict)
     budgets_departments: dict[str, dict[str, float]] = field(default_factory=dict)
     tools: list[dict[str, Any]] = field(default_factory=list)
+    # Who may use which role pack: {skill id: {"enabled": bool, "roles": [...], "departments": [...]}}
+    skills: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _budget(raw: Any, where: str) -> dict[str, float]:
@@ -106,7 +108,7 @@ def parse_policy(raw: Any) -> Policy:
         return Policy()
     if not isinstance(raw, dict):
         raise PolicyError("The policy must be an object")
-    if extra := set(raw) - {"budgets", "tools"}:
+    if extra := set(raw) - {"budgets", "tools", "skills"}:
         raise PolicyError(f"Unknown section: {', '.join(sorted(extra))}")
     policy = Policy()
     budgets = raw.get("budgets") or {}
@@ -120,6 +122,19 @@ def parse_policy(raw: Any) -> Policy:
         if not isinstance(dept, str) or not 0 < len(dept) <= 64:
             raise PolicyError("budgets.departments: names must be 1 to 64 characters")
         policy.budgets_departments[dept.casefold()] = _budget(limits, f"budgets.departments.{dept}")
+    skills = raw.get("skills") or {}
+    if not isinstance(skills, dict) or len(skills) > MAX_RULES:
+        raise PolicyError("skills must be an object keyed by role-pack id")
+    for sid, rule in skills.items():
+        where = f"skills.{sid}"
+        if not isinstance(rule, dict) or set(rule) - {"enabled", "roles", "departments"}:
+            raise PolicyError(f"{where} may contain only enabled, roles, departments")
+        if not isinstance(rule.get("enabled", True), bool):
+            raise PolicyError(f"{where}.enabled must be true or false")
+        policy.skills[str(sid)] = {
+            "enabled": rule.get("enabled", True), "roles": _names(rule.get("roles"), f"{where}.roles", ROLES),
+            "departments": [d.casefold() for d in _names(rule.get("departments"), f"{where}.departments")],
+        }
     rules = raw.get("tools") or []
     if not isinstance(rules, list) or len(rules) > MAX_RULES:
         raise PolicyError(f"tools must be a list of at most {MAX_RULES} rules")
@@ -142,7 +157,7 @@ def parse_policy(raw: Any) -> Policy:
 
 
 def dump_policy(policy: Policy) -> dict[str, Any]:
-    return {"budgets": {"roles": policy.budgets_roles, "departments": policy.budgets_departments}, "tools": policy.tools}
+    return {"budgets": {"roles": policy.budgets_roles, "departments": policy.budgets_departments}, "tools": policy.tools, "skills": policy.skills}
 
 
 def _applies(rule: dict[str, Any], who: Principal, tool: str, scope: str) -> bool:
@@ -166,6 +181,18 @@ def evaluate(who: Principal, tool: str, scope: str, policy: Policy, *, skill: st
                       if effect is Effect.DENY else "Your organisation requires your approval for this action.")
             verdict = Verdict(effect, reason)
     return verdict
+
+
+def skill_allowed(who: Principal, skill_id: str, pack_roles: tuple[str, ...], policy: Policy) -> bool:
+    """May this person use this role pack? The pack's own allowed_roles and the organisation's rule must both agree."""
+    if who.role not in pack_roles:
+        return False
+    rule = policy.skills.get(skill_id)
+    if rule is None:
+        return True
+    if not rule["enabled"] or (rule["roles"] and who.role not in rule["roles"]):
+        return False
+    return not rule["departments"] or who.department.casefold() in rule["departments"]
 
 
 def limits_for(who: Principal, policy: Policy, ceiling: Limits) -> Limits:
