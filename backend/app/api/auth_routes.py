@@ -6,60 +6,125 @@ in the vault; nothing here is shared between users.
 """
 
 import hmac
+import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.connectors.manager import ConnectorError
 from app.connectors.oauth import PROVIDERS as OAUTH_PROVIDERS
 from app.connectors.oauth import OAuthError
-from app.models import User
-from app.security.auth import COOKIE_NAME, current_user_id
+from app.mailer import MailError
+from app.models import Account, User
+from app.security.accounts import generate_key
+from app.security.auth import COOKIE_NAME, Identity, current_identity, current_user_id
+from app.security.emails import key_email
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 connectors_router = APIRouter(prefix="/api/connectors", tags=["connectors"])
 
 OWNER_NAME = "Owner"
+GUEST_NAME = "Guest"
+GUEST_KEEP = timedelta(days=1)
 SETTINGS_PATH = "/settings/"
 
 
 class LoginIn(BaseModel):
-    code: str
+    code: str = Field(max_length=200)
+
+
+class RecoverIn(BaseModel):
+    email: str = Field(max_length=254)
 
 
 class MeOut(BaseModel):
     user_id: str
     display_name: str
+    registered: bool = True  # False: a guest who still has to set up an account
+    email_hint: str | None = None
+    phone: str | None = None
+    photo: bool = False
+    mail_enabled: bool = False
+
+
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+async def _oldest_or_new_owner(db: Any) -> User:
+    user = await db.scalar(select(User).order_by(User.created_at).limit(1))
+    if user is None:
+        user = User(display_name=OWNER_NAME)
+        db.add(user)
+        await db.commit()
+    return user
+
+
+async def _setup_code_session(request: Request) -> tuple[str, str]:
+    """The user id and session kind for someone who entered the setup code."""
+    state = request.app.state
+    async with state.db.sessionmaker() as db:
+        if not state.settings.require_registration:  # single-owner mode: the code signs straight in
+            return (await _oldest_or_new_owner(db)).id, "user"
+        if not await state.accounts.exists_any():
+            # Nobody has registered yet: this first guest inherits whatever the pre-accounts owner already set up.
+            return (await _oldest_or_new_owner(db)).id, "guest"
+        # Tidy up abandoned guests so they can't pile up.
+        registered = select(Account.user_id)
+        await db.execute(delete(User).where(User.display_name == GUEST_NAME, User.id.not_in(registered),
+                                            User.created_at < datetime.now(UTC) - GUEST_KEEP))
+        guest = User(display_name=GUEST_NAME)
+        db.add(guest)
+        await db.commit()
+        return guest.id, "guest"
+
+
+async def _me(state: Any, user_id: str, kind: str) -> MeOut:
+    registered = kind == "user"
+    async with state.db.sessionmaker() as db:
+        user = await db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unknown user")
+    profile = await state.accounts.profile(user_id) if registered else None
+    return MeOut(
+        user_id=user.id, display_name=profile["name"] if profile else (user.display_name if registered else GUEST_NAME),
+        registered=registered,
+        email_hint=profile["email_hint"] if profile else None, phone=profile["phone"] if profile else None,
+        photo=bool(profile and profile["photo"]), mail_enabled=state.mailer.configured,
+    )
 
 
 @router.post("/login", response_model=MeOut)
 async def login(body: LoginIn, request: Request, response: Response) -> MeOut:
-    settings = request.app.state.settings
-    if not hmac.compare_digest(body.code.strip().encode(), settings.access_code.encode()):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect access code")
+    """Sign in with a personal access key, or with the setup code (which only opens a guest session to register)."""
+    state = request.app.state
+    ip = client_ip(request)
+    wait = state.login_limiter.retry_after(ip)
+    if wait:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, f"Too many attempts. Try again in {wait // 60 + 1} minute(s).",
+                            headers={"Retry-After": str(wait)})
+    code = body.code.strip()
+    user_id: str | None = await state.accounts.login_with_key(code)
+    kind = "user"
+    if user_id is None and hmac.compare_digest(code.encode(), state.settings.access_code.encode()):
+        user_id, kind = await _setup_code_session(request)
+    if user_id is None:
+        state.login_limiter.fail(ip)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "That key isn't right. Check it and try again.")
+    state.login_limiter.reset(ip)
 
-    async with request.app.state.db.sessionmaker() as db:
-        user = await db.scalar(select(User).order_by(User.created_at).limit(1))
-        if user is None:
-            user = User(display_name=OWNER_NAME)
-            db.add(user)
-            await db.commit()
-
-    signer = request.app.state.signer
+    signer = state.signer
     response.set_cookie(
-        COOKIE_NAME,
-        signer.issue(user.id),
-        max_age=signer.max_age,
-        httponly=True,
-        samesite="lax",
-        secure=signer.cookie_secure(request),
-        path="/",
+        COOKIE_NAME, signer.issue(user_id, kind), max_age=signer.max_age_for(kind), httponly=True,
+        samesite="lax", secure=signer.cookie_secure(request), path="/",
     )
-    return MeOut(user_id=user.id, display_name=user.display_name)
+    return await _me(state, user_id, kind)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -68,12 +133,31 @@ async def logout(response: Response) -> None:
 
 
 @router.get("/me", response_model=MeOut)
-async def me(request: Request, user_id: str = Depends(current_user_id)) -> MeOut:
-    async with request.app.state.db.sessionmaker() as db:
-        user = await db.get(User, user_id)
-    if user is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unknown user")
-    return MeOut(user_id=user.id, display_name=user.display_name)
+async def me(request: Request, ident: Identity = Depends(current_identity)) -> MeOut:
+    if ident.kind == "legacy" and request.app.state.settings.require_registration:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please sign in again")  # pre-accounts cookie
+    return await _me(request.app.state, ident.user_id, ident.kind)
+
+
+@router.post("/recover")
+async def recover(body: RecoverIn, request: Request) -> dict[str, bool]:
+    """Email a new access key to the address on an account. The answer is the same whether or not it exists."""
+    state = request.app.state
+    if not state.mailer.configured:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "This server can't send email, so keys can't be recovered by email. Ask the administrator.")
+    if not state.mail_limiter.allow(f"recover:{client_ip(request)}"):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many requests. Please try again later.")
+    found = await state.accounts.find_by_email(body.email)
+    if found is not None:
+        user_id, name, email = found
+        key = generate_key()
+        try:  # email first, then switch: a mail failure must not strand the person without a working key
+            await state.mailer.send(email, *key_email(name, key, state.settings.public_url, reason="recover"))
+            await state.accounts.set_key(user_id, key)
+        except MailError as exc:
+            log.warning("Recovery email failed: %s", exc)
+    return {"ok": True}
 
 
 # ---------------------------------------------------------------- OAuth connect

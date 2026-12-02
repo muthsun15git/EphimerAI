@@ -68,7 +68,7 @@ The wizard:
 4. Asks how phones should reach the app over HTTPS (see below), then starts everything.
 
 ### 3. Open it
-The wizard prints the URL and your access code. Sign in, then open **Settings** to paste API keys and connect Gmail, LinkedIn, X, or your ERP. You never need to edit `.env` by hand.
+The wizard prints the URL and your access code (the *setup code*). Enter it and the assistant helps you create your account and emails you a personal key for next time (see [docs/ACCOUNTS.md](docs/ACCOUNTS.md); set `SMTP_*` in `.env` for email). Then open **Settings** to paste API keys and connect Gmail, LinkedIn, X, or your ERP. You never need to edit `.env` by hand.
 
 Later runs: `./setup.sh start` / `setup.bat start` reuses your choices; `stop` shuts everything down.
 

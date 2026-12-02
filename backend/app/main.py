@@ -12,17 +12,28 @@ from sqlalchemy import text
 from app import __version__, media, realtime
 from app.agent.jobs import VideoJobs
 from app.agent.tools import builtin_registry
-from app.api import auth_routes, connection_routes, document_routes, help_routes, settings_routes
+from app.api import (
+    account_routes,
+    auth_routes,
+    connection_routes,
+    document_routes,
+    help_routes,
+    recording_routes,
+    settings_routes,
+)
 from app.config import get_settings
 from app.connectors.manager import ConnectorManager
 from app.cloud.service import CloudService
 from app.dbs.service import DatabaseService
 from app.docs.service import DocumentService
+from app.mailer import Mailer
 from app.connectors.oauth import OAuthFlows
 from app.db import Database
 from app.router.modality_router import ModalityRouter
+from app.security.accounts import AccountService
 from app.security.auth import SessionSigner
 from app.security.guardrails import Guardrails
+from app.security.ratelimit import FailureLimiter, HitLimiter
 from app.security.vault import Vault
 
 log = logging.getLogger("assistant")
@@ -45,6 +56,11 @@ async def lifespan(app: FastAPI):
     app.state.db = db
     app.state.vault = Vault(settings.vault_key)
     app.state.signer = SessionSigner(settings)
+    app.state.mailer = Mailer(settings)
+    app.state.accounts = AccountService(settings, db.sessionmaker)
+    app.state.login_limiter = FailureLimiter(max_failures=8, window_s=600)  # wrong keys per client
+    app.state.mail_limiter = HitLimiter(limit=5, window_s=3600)  # emails sent per client / account per hour
+    app.state.photo_limiter = HitLimiter(limit=15, window_s=3600)
     app.state.guardrails = Guardrails(
         db.sessionmaker,
         approval_timeout_seconds=settings.approval_timeout_seconds,
@@ -110,10 +126,12 @@ def create_app() -> FastAPI:
         return {"status": "ready"}
 
     app.include_router(auth_routes.router)
+    app.include_router(account_routes.router)
     app.include_router(auth_routes.connectors_router)
     app.include_router(settings_routes.router)
     app.include_router(connection_routes.router)
     app.include_router(document_routes.router)
+    app.include_router(recording_routes.router)
     app.include_router(help_routes.router)
     app.include_router(media.router)
     app.include_router(realtime.router)

@@ -17,6 +17,7 @@ def settings(tmp_path) -> Settings:
         frontend_dist="",
         connectors_enabled=False,
         public_url="http://testserver",
+        require_registration=False,  # the existing suites use the access code as a plain owner sign-in
     )
 
 

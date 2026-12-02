@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from app.agent.prompts import build_system_prompt
 from app.agent.tools import ToolContext, ToolRegistry, tool_env
 from app.agent.voice import SentenceChunker, pcm16_stats, pcm16_to_wav, speakable
+from app.onboarding import GUEST_GREETING, Move, Onboarding, greeting_for, interpret
 from app.router.providers.base import TTS_SAMPLE_RATE
 from app.router.types import (
     ChatDone,
@@ -48,12 +49,18 @@ MAX_AUDIO_BYTES = 16_000 * 2 * 90  # 90 s of 16 kHz PCM16
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 # Continuous sampling: a frame younger than this rides along with the next turn.
 SAMPLED_FRAME_MAX_AGE_S = 6.0
+# A guest (someone who only entered the setup code) can only run the scripted account setup, never the model.
+GUEST_MESSAGES = {"ping", "settings", "greet", "onboarding", "text", "audio_start", "audio_end", "audio_cancel", "interrupt"}
+GUEST_MAX_TURNS = 30  # spoken/typed replies per guest session, to cap speech-provider use
 
 
 class Session:
-    def __init__(self, state: Any, user_id: str, conn: "Connection", hub: "Hub"):
+    def __init__(self, state: Any, user_id: str, conn: "Connection", hub: "Hub", *, guest: bool = False):
         self.state = state
         self.user_id = user_id
+        self.guest = guest
+        self.flow = Onboarding() if guest else None
+        self.guest_turns = 0
         self.conn = conn
         self.hub = hub
         self.id = uuid.uuid4().hex
@@ -83,6 +90,9 @@ class Session:
 
     async def on_json(self, msg: dict[str, Any]) -> None:
         kind = msg.get("type")
+        if self.guest and kind not in GUEST_MESSAGES:
+            await self._error("account_required", "Please set up your account first.")
+            return
         if kind == "ping":
             await self.conn.send_json({"type": "pong", "t": msg.get("t")})
         elif kind == "settings":
@@ -103,6 +113,10 @@ class Session:
                 self.start_turn(audio=bytes(audio))
         elif kind == "audio_cancel":
             self._audio = None
+        elif kind == "greet":
+            self.start_scripted(self._greet(msg.get("hour"), bool(msg.get("speak", True))))
+        elif kind == "onboarding":
+            self.start_scripted(self._onboarding_action(str(msg.get("action", ""))))
         elif kind == "frame":
             await self._on_frame(msg)
         elif kind == "interrupt":
@@ -169,6 +183,11 @@ class Session:
             await asyncio.gather(previous, return_exceptions=True)
             await self.conn.send_json({"type": "tts_stop"})
         try:
+            if self.guest:
+                self.guest_turns += 1
+                if self.guest_turns > GUEST_MAX_TURNS:
+                    await self._error("limit", "That's enough talking for now. Please use the buttons to finish setting up.", turn_id)
+                    return
             if audio is not None:
                 await self._status("transcribing", turn_id)
                 text = await self._transcribe(audio, turn_id)
@@ -178,7 +197,10 @@ class Session:
                     return
             else:
                 await self.conn.send_json({"type": "transcript", "turn_id": turn_id, "role": "user", "text": text, "final": True, "typed": True})
-            await self._respond(turn_id, text or "")
+            if self.guest:
+                await self._guest_turn(turn_id, text or "")
+            else:
+                await self._respond(turn_id, text or "")
         except asyncio.CancelledError:
             await self.conn.send_json({"type": "turn_cancelled", "turn_id": turn_id})
             raise
@@ -191,6 +213,74 @@ class Session:
             await self._error("internal", "Something went wrong handling that request.", turn_id)
         finally:
             await self._status("idle", turn_id)
+
+    # ---------------------------------------------------------------- scripted lines (greeting, account setup)
+
+    def start_scripted(self, coro: Any) -> None:
+        """Run a scripted exchange as the current turn, so it can be interrupted like any reply."""
+        previous = self._turn
+        self._turn = asyncio.create_task(self._run_scripted(previous, coro))
+
+    async def _run_scripted(self, previous: asyncio.Task | None, coro: Any) -> None:
+        if previous and not previous.done():
+            previous.cancel()
+            await asyncio.gather(previous, return_exceptions=True)
+            await self.conn.send_json({"type": "tts_stop"})
+        try:
+            await coro
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Scripted exchange failed")
+            await self._error("internal", "Something went wrong handling that request.")
+
+    async def _say(self, text: str, *, speak: bool = True, turn_id: str | None = None) -> None:
+        """Show a fixed line from the assistant and speak it with the normal voice pipeline."""
+        turn_id = turn_id or uuid.uuid4().hex[:12]
+        await self.conn.send_json({"type": "assistant_delta", "turn_id": turn_id, "text": text})
+        tts = TtsPipeline(self, turn_id) if speak and self.tts_enabled else None
+        try:
+            if tts:
+                tts.feed(text)
+                await tts.finish()
+        except asyncio.CancelledError:
+            if tts:
+                await tts.cancel()
+            raise
+        await self.conn.send_json({
+            "type": "assistant_done", "turn_id": turn_id, "text": text,
+            "usage": {"tokens": 0, "cost_usd": 0.0}, "budget": self.budget.snapshot(),
+        })
+        await self._status("idle", turn_id)
+
+    async def _greet(self, hour: Any, speak: bool) -> None:
+        hour = hour if isinstance(hour, int) and 0 <= hour <= 23 else None
+        if self.guest:
+            self.flow = Onboarding()
+            await self.conn.send_json({"type": "onboarding", "step": self.flow.step})
+            await self._say(GUEST_GREETING, speak=speak)
+            return
+        profile = await self.state.accounts.profile(self.user_id)
+        await self._say(greeting_for(profile["name"] if profile else None, hour), speak=speak)
+
+    async def _apply_move(self, move: Move, turn_id: str | None = None) -> None:
+        await self.conn.send_json({"type": "onboarding", "step": move.step})
+        if move.command:
+            await self.conn.send_json({"type": "onboarding_cmd", "cmd": move.command})
+        if move.say:
+            await self._say(move.say, turn_id=turn_id)
+
+    async def _guest_turn(self, turn_id: str, text: str) -> None:
+        assert self.flow is not None
+        await self._apply_move(self.flow.handle(interpret(self.flow.step, text)), turn_id)
+
+    async def _onboarding_action(self, action: str) -> None:
+        if not self.guest or self.flow is None:
+            return
+        if action not in {"yes", "no", "skip_photo", "photo_saved", "use_photo", "retake"}:
+            await self._error("bad_action", "Unknown setup action.")
+            return
+        await self._apply_move(self.flow.handle(action))
 
     async def _transcribe(self, audio: bytes, turn_id: str | None = None) -> str:
         mime = self._audio_mime

@@ -42,6 +42,21 @@ class Settings(BaseSettings):
     # Contextual retrieval: an LLM situates each chunk in its document at index time (better recall, small cost).
     docs_contextual: bool = True
 
+    # ---- accounts and sign-in ----
+    # True: ACCESS_CODE is a setup code that only opens a guest session to register an account; people then sign in
+    # with their personal key (emailed to them). False: the old single-owner mode, where ACCESS_CODE signs straight in.
+    require_registration: bool = True
+    # Outgoing mail for access keys. Without it, a new key is shown once on screen instead of being emailed.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""  # e.g. "Claw <no-reply@example.com>"
+    smtp_security: str = "starttls"  # starttls | ssl | none
+    # Camera recordings (kept under the nginx upload limit).
+    recording_max_mb: int = 45
+    recording_quota_mb: int = 2000
+
     # ---- guardrails ----
     session_token_budget: int = 200_000
     session_cost_budget_usd: float = 2.0
