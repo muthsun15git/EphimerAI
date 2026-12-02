@@ -330,3 +330,20 @@ def test_api_upload_validation_and_missing_key_message(client):
     assert client.post("/api/documents/search", json={"query": "x"}).json() == {"passages": []}
     assert client.delete(f"/api/documents/{docs[0]['id']}").status_code == 204
     assert client.delete(f"/api/documents/{docs[0]['id']}").status_code == 404
+
+
+async def test_local_only_search_keeps_the_query_and_passages_on_this_server(svc, user_id):
+    """Restricted conversations: keyword search only, so nothing is embedded, rewritten or reranked by an outside model."""
+    await svc.add(user_id, "handbook.md", b"# Leave\n\nEmployees receive 25 days of annual leave.")
+    await svc.wait_idle()
+
+    async def forbidden(_uid):
+        raise AssertionError("an outside embedding model was used")
+
+    class Boom:
+        async def get_light_text(self, user_id):
+            raise AssertionError("an outside language model was used")
+
+    svc._embedder_factory, svc._router = forbidden, Boom()
+    hits = await svc.search(user_id, "annual leave days", local_only=True)
+    assert hits and "25 days" in hits[0].text

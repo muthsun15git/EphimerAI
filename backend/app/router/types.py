@@ -164,6 +164,14 @@ class ProviderNotConfigured(ProviderError):
     pass
 
 
+class LocalModelRequired(ProviderNotConfigured):
+    """Restricted data may only be handled locally, and no local model is set up for this."""
+
+    def __init__(self, provider: str, needs: str):
+        super().__init__(provider, f"This needs {needs}.")
+        self.needs = needs
+
+
 # ---------------------------------------------------------------- helpers
 
 

@@ -21,10 +21,16 @@ from app.router.providers.gemini import GeminiLLM
 from app.router.providers.media_gen import FluxImage, GeminiImage, KieVideo, OpenAIImage, RunwayVideo
 from app.router.providers.openai_compat import OpenAICompatLLM
 from app.router.providers.speech import DeepgramSTT, ElevenLabsTTS, OpenAISTT, OpenAITTS
-from app.router.types import ProviderError, ProviderNotConfigured
+from app.router.types import LocalModelRequired, ProviderError, ProviderNotConfigured
 from app.security.vault import Vault
 
 Modality = Literal["text", "vision", "stt", "tts", "image", "video"]
+LOCAL_NEEDS = {
+    "text": "a local language model (set LOCAL_LLM_BASE_URL and LOCAL_LLM_MODEL)",
+    "vision": "a local model that can see images (set LOCAL_LLM_BASE_URL and LOCAL_VLM_MODEL)",
+    "stt": "a local speech-to-text server (set LOCAL_STT_BASE_URL)",
+    "tts": "a local voice server (set LOCAL_TTS_BASE_URL)",
+}
 MODALITIES: tuple[Modality, ...] = ("text", "vision", "stt", "tts", "image", "video")
 
 
@@ -42,7 +48,7 @@ PROVIDERS: dict[str, ProviderInfo] = {
     "openai": ProviderInfo("OpenAI", ("text", "vision", "stt", "tts", "image"), "openai_api_key", docs_url="https://platform.openai.com/api-keys"),
     "gemini": ProviderInfo("Google Gemini", ("text", "vision", "image"), "gemini_api_key", docs_url="https://aistudio.google.com/apikey"),
     "nim": ProviderInfo("NVIDIA NIM", ("text", "vision"), "nvidia_api_key", docs_url="https://build.nvidia.com"),
-    "local": ProviderInfo("Local (Ollama / vLLM)", ("text", "vision", "tts"), None, needs_base_url=True),
+    "local": ProviderInfo("Local (Ollama / vLLM)", ("text", "vision", "stt", "tts"), None, needs_base_url=True),
     "deepgram": ProviderInfo("Deepgram", ("stt",), "deepgram_api_key", docs_url="https://console.deepgram.com"),
     "elevenlabs": ProviderInfo("ElevenLabs", ("tts",), "elevenlabs_api_key", docs_url="https://elevenlabs.io/app/settings/api-keys"),
     "fal": ProviderInfo("Flux (fal.ai)", ("image",), "fal_api_key", docs_url="https://fal.ai/dashboard/keys"),
@@ -64,6 +70,7 @@ DEFAULT_MODELS: dict[tuple[str, Modality], str] = {
     ("nim", "text"): nim.DEFAULT_TEXT_MODEL,
     ("nim", "vision"): nim.DEFAULT_VISION_MODEL,
     ("local", "tts"): "kokoro",
+    ("local", "stt"): "whisper-1",
     ("deepgram", "stt"): "nova-3",
     ("elevenlabs", "tts"): "eleven_flash_v2_5",
     ("fal", "image"): "fal-ai/flux/schnell",
@@ -104,6 +111,8 @@ class RouterConfig:
         if override:
             return override
         if provider == "local":
+            if modality == "stt":
+                return settings.local_stt_model or DEFAULT_MODELS[("local", "stt")]
             if modality == "vision":
                 return settings.local_vlm_model or settings.local_llm_model
             if modality == "text":
@@ -112,6 +121,18 @@ class RouterConfig:
 
     def configured(self, provider: str) -> bool:
         return self.creds.get(provider, Credential()).usable
+
+    def usable_for(self, provider: str, modality: Modality, settings: Settings) -> bool:
+        """Configured, and for the local server's speech endpoints, actually pointed at one."""
+        if provider not in PROVIDERS or modality not in PROVIDERS[provider].modalities or not self.configured(provider):
+            return False
+        if provider == "local":
+            if modality == "stt":
+                return bool(settings.local_stt_base_url)
+            if modality == "tts":
+                return bool(settings.local_tts_base_url)
+            return bool(self.model_for("local", modality, settings))
+        return True
 
 
 class ModalityRouter:
@@ -172,13 +193,19 @@ class ModalityRouter:
 
     # ---------------------------------------------------------------- adapters
 
-    async def get(self, user_id: str, modality: Modality, provider: str | None = None) -> Any:
+    async def get(self, user_id: str, modality: Modality, provider: str | None = None, *, local_only: bool = False) -> Any:
+        """The adapter for a modality. With `local_only` only the local server qualifies, and if it can't serve this
+        modality the call fails with LocalModelRequired rather than ever falling back to a cloud provider."""
         cfg = await self.config(user_id)
+        if local_only:
+            if not cfg.usable_for("local", modality, self.settings):
+                raise LocalModelRequired("local", LOCAL_NEEDS[modality])
+            provider = "local"
         provider = provider or cfg.defaults.get(modality, "")
-        usable = provider in PROVIDERS and modality in PROVIDERS[provider].modalities and cfg.configured(provider)
+        usable = cfg.usable_for(provider, modality, self.settings)
         if not usable:
             # Default unusable: fall back to the first configured provider for this modality.
-            fallback = next((p for p, i in PROVIDERS.items() if modality in i.modalities and cfg.configured(p)), None)
+            fallback = next((p for p in PROVIDERS if cfg.usable_for(p, modality, self.settings)), None)
             if fallback is None:
                 raise ProviderNotConfigured(
                     provider or modality, f"No provider is configured for {modality}. Add an API key in Settings."
@@ -190,14 +217,18 @@ class ModalityRouter:
         cred = cfg.creds[provider]
         if provider == "local" and modality == "tts" and self.settings.local_tts_base_url:
             cred = Credential(cred.api_key, self.settings.local_tts_base_url, cred.source)
+        if provider == "local" and modality == "stt":
+            cred = Credential(cred.api_key, self.settings.local_stt_base_url, cred.source)
         return await self._adapter(provider, modality, model, cred)
 
-    async def get_light_text(self, user_id: str) -> Any:
+    async def get_light_text(self, user_id: str, *, local_only: bool = False) -> Any:
         """A small, fast text model on the user's default text provider.
 
         For high-volume background calls (contextualising chunks, reranking) where the
         flagship model would be slow and expensive.
         """
+        if local_only:
+            return await self.get(user_id, "text", local_only=True)
         cfg = await self.config(user_id)
         wanted = cfg.defaults.get("text", "")
         provider = wanted if wanted in LIGHT_TEXT_MODELS and cfg.configured(wanted) else next(
@@ -261,6 +292,8 @@ def build_adapter(provider: str, modality: Modality, model: str, cred: Credentia
     if modality == "stt":
         if provider == "openai":
             return OpenAISTT(key, model, base_url=url)
+        if provider == "local":
+            return OpenAISTT(key, model, provider="local", base_url=url)
         if provider == "deepgram":
             return DeepgramSTT(key, model)
     if modality == "tts":

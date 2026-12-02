@@ -116,6 +116,7 @@ async def ws_session(websocket: WebSocket) -> None:
         "budget": session.budget.snapshot(),
         "skill": session.skill.public() if session.skill else None,
         "skill_mode": session.skill_mode,
+        "sensitivity": await session.level(),
         "skills": [s.public() for s in await session.available_skills()],
         "tools": [] if guest else [t.spec.name for t in state.tools.available(env)],
         "connected": [] if guest else sorted(env.connected),

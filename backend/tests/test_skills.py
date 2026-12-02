@@ -100,7 +100,7 @@ def test_builtin_packs_load_cleanly_against_the_real_tool_names(env):
     assert skills["general"].check("send_email", "email").allowed
     assert skills["exec-comms"].check("send_email", "email").effect.value == "require_approval"
     assert not skills["field-ops"].check("send_email", "email").allowed
-    assert skills["finance"].sensitivity == "restricted"
+    assert skills["finance"].sensitivity == "internal" and skills["finance"].masking  # masking on; restricting is the organisation's call
 
 
 def test_org_packs_publish_version_reload_and_never_shadow_a_builtin(tmp_path):

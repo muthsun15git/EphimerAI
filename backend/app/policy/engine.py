@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from app.sovereignty.levels import LEVELS
+
 ROLES = ("owner", "admin", "member")
 ADMIN_ROLES = ("owner", "admin")
 BUDGET_KEYS = {"session_tokens": int, "session_cost_usd": float, "actions_per_hour": int}
@@ -77,6 +79,48 @@ class Policy:
     tools: list[dict[str, Any]] = field(default_factory=list)
     # Who may use which role pack: {skill id: {"enabled": bool, "roles": [...], "departments": [...]}}
     skills: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Data sovereignty: sensitivity per kind of source, a floor for everyone, and masking for cloud models.
+    sources: dict[str, str] = field(default_factory=dict)
+    floor: str = "public"
+    masking: dict[str, Any] = field(default_factory=dict)
+
+
+def _parse_sovereignty(raw: Any, policy: "Policy") -> None:
+    from app.sovereignty.levels import LEVELS
+    from app.sovereignty.masking import MAX_CUSTOM_PATTERNS, MaskingError, check_custom_pattern, expand_detectors
+
+    if not isinstance(raw, dict) or set(raw) - {"sources", "floor", "masking"}:
+        raise PolicyError("sovereignty may contain only sources, floor and masking")
+    sources = raw.get("sources") or {}
+    if not isinstance(sources, dict) or any(not isinstance(k, str) or v not in LEVELS for k, v in sources.items()):
+        raise PolicyError(f"sovereignty.sources must map a source (documents, database, erp, cloud, email, social) to {', '.join(LEVELS)}")
+    policy.sources = dict(sources)
+    floor = raw.get("floor", "public")
+    if floor not in LEVELS:
+        raise PolicyError(f"sovereignty.floor must be one of {', '.join(LEVELS)}")
+    policy.floor = floor
+    masking = raw.get("masking") or {}
+    if not isinstance(masking, dict) or set(masking) - {"enabled", "detectors", "patterns"}:
+        raise PolicyError("sovereignty.masking may contain only enabled, detectors, patterns")
+    if not isinstance(masking.get("enabled", False), bool):
+        raise PolicyError("sovereignty.masking.enabled must be true or false")
+    dets = masking.get("detectors")
+    patterns = masking.get("patterns") or []
+    try:
+        if dets is not None:
+            if not isinstance(dets, list) or not all(isinstance(d, str) for d in dets):
+                raise MaskingError("detectors must be a list of names")
+            expand_detectors(dets)
+        if not isinstance(patterns, list) or len(patterns) > MAX_CUSTOM_PATTERNS:
+            raise MaskingError(f"patterns must be a list of at most {MAX_CUSTOM_PATTERNS}")
+        for p in patterns:
+            if not isinstance(p, dict) or set(p) - {"name", "regex"}:
+                raise MaskingError("each pattern needs a name and a regex")
+            check_custom_pattern(p.get("name", ""), p.get("regex", ""))
+    except MaskingError as exc:
+        raise PolicyError(f"sovereignty.masking: {exc}") from None
+    policy.masking = {"enabled": bool(masking.get("enabled", False)), **({"detectors": dets} if dets is not None else {}),
+                      "patterns": patterns}
 
 
 def _budget(raw: Any, where: str) -> dict[str, float]:
@@ -108,7 +152,7 @@ def parse_policy(raw: Any) -> Policy:
         return Policy()
     if not isinstance(raw, dict):
         raise PolicyError("The policy must be an object")
-    if extra := set(raw) - {"budgets", "tools", "skills"}:
+    if extra := set(raw) - {"budgets", "tools", "skills", "sovereignty"}:
         raise PolicyError(f"Unknown section: {', '.join(sorted(extra))}")
     policy = Policy()
     budgets = raw.get("budgets") or {}
@@ -127,14 +171,18 @@ def parse_policy(raw: Any) -> Policy:
         raise PolicyError("skills must be an object keyed by role-pack id")
     for sid, rule in skills.items():
         where = f"skills.{sid}"
-        if not isinstance(rule, dict) or set(rule) - {"enabled", "roles", "departments"}:
+        if not isinstance(rule, dict) or set(rule) - {"enabled", "roles", "departments", "sensitivity"}:
             raise PolicyError(f"{where} may contain only enabled, roles, departments")
+        if "sensitivity" in rule and rule["sensitivity"] not in LEVELS:
+            raise PolicyError(f"{where}.sensitivity must be one of {', '.join(LEVELS)}")
         if not isinstance(rule.get("enabled", True), bool):
             raise PolicyError(f"{where}.enabled must be true or false")
         policy.skills[str(sid)] = {
+            **({"sensitivity": rule["sensitivity"]} if "sensitivity" in rule else {}),
             "enabled": rule.get("enabled", True), "roles": _names(rule.get("roles"), f"{where}.roles", ROLES),
             "departments": [d.casefold() for d in _names(rule.get("departments"), f"{where}.departments")],
         }
+    _parse_sovereignty(raw.get("sovereignty") or {}, policy)
     rules = raw.get("tools") or []
     if not isinstance(rules, list) or len(rules) > MAX_RULES:
         raise PolicyError(f"tools must be a list of at most {MAX_RULES} rules")
@@ -157,7 +205,8 @@ def parse_policy(raw: Any) -> Policy:
 
 
 def dump_policy(policy: Policy) -> dict[str, Any]:
-    return {"budgets": {"roles": policy.budgets_roles, "departments": policy.budgets_departments}, "tools": policy.tools, "skills": policy.skills}
+    return {"budgets": {"roles": policy.budgets_roles, "departments": policy.budgets_departments}, "tools": policy.tools, "skills": policy.skills,
+            "sovereignty": {"sources": policy.sources, "floor": policy.floor, "masking": policy.masking}}
 
 
 def _applies(rule: dict[str, Any], who: Principal, tool: str, scope: str) -> bool:

@@ -87,6 +87,9 @@ class Settings(BaseSettings):
     local_llm_model: str = ""
     local_vlm_model: str = ""
     local_tts_base_url: str = ""
+    # Local speech-to-text (any OpenAI-compatible /v1/audio/transcriptions server, e.g. faster-whisper-server).
+    local_stt_base_url: str = ""
+    local_stt_model: str = ""
 
     default_text_provider: str = "anthropic"
     default_vision_provider: str = "anthropic"

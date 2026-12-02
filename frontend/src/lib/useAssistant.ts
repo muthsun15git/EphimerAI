@@ -71,6 +71,7 @@ export function useAssistant() {
   const [tools, setTools] = useState<string[]>([]);
   const [roles, setRoles] = useState<RoleInfo[]>([]);
   const [role, setRole] = useState<RoleInfo | null>(null);
+  const [localOnly, setLocalOnly] = useState(false);
   const [roleMode, setRoleMode] = useState<"auto" | "manual">("manual");
   const [connected, setConnected] = useState<string[]>([]);
   const [providers, setProviders] = useState<Record<string, string[]>>({});
@@ -121,6 +122,7 @@ export function useAssistant() {
           setRoles((e.skills as RoleInfo[]) ?? []);
           setRole((e.skill as RoleInfo | null) ?? null);
           setRoleMode((e.skill_mode as "auto" | "manual") ?? "manual");
+          setLocalOnly(e.sensitivity === "restricted");
           setProviders((e.providers as Record<string, string[]>) ?? {});
           setGuest(!!e.guest);
           break;
@@ -248,6 +250,10 @@ export function useAssistant() {
           setRoles((e.skills as RoleInfo[]) ?? []);
           setRole((e.skill as RoleInfo | null) ?? null);
           setRoleMode((e.mode as "auto" | "manual") ?? "manual");
+          break;
+        case "sensitivity":
+          setLocalOnly(!!e.local_only);
+          if (e.text) upsert({ kind: "notice", id: nextId("note"), text: String(e.text) });
           break;
         case "notice":
           upsert({ kind: "notice", id: nextId("note"), text: String(e.text) });
@@ -467,7 +473,10 @@ export function useAssistant() {
     ws.current?.send({ type: "settings", tts: next.tts, voice: next.voice || undefined, language: next.language || undefined });
   }, []);
 
-  const clearFeed = useCallback(() => setFeed([]), []);
+  const clearFeed = useCallback(() => {
+    setFeed([]);
+    ws.current?.send({ type: "reset" }); // a new conversation: the server forgets it too, including any restricted-data state
+  }, []);
 
   /** Ask the assistant to greet the person (it speaks only if audio is already unlocked, so nothing autoplays). */
   const greet = useCallback(() => {
@@ -493,6 +502,7 @@ export function useAssistant() {
   }, []);
 
   return {
+    localOnly,
     roles,
     role,
     roleMode,
