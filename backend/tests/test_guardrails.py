@@ -16,8 +16,10 @@ from app.security.guardrails import (
 )
 
 
-def make_guardrails(db, timeout=5.0, per_hour=20) -> Guardrails:
-    g = Guardrails(db.sessionmaker, approval_timeout_seconds=timeout, mutating_actions_per_hour=per_hour)
+def make_guardrails(db, timeout=5.0, per_hour=20, ttl=None) -> Guardrails:
+    # ttl defaults to the wait time, i.e. no parking: an unanswered approval simply expires (see test_approvals.py for parking)
+    g = Guardrails(db.sessionmaker, approval_timeout_seconds=timeout, mutating_actions_per_hour=per_hour,
+                   approval_ttl_seconds=ttl if ttl is not None else timeout)
     g.register(
         ToolPolicy("search_emails", scope="email"),
         ToolPolicy("send_email", scope="email", mutating=True, label="Send email"),
@@ -77,8 +79,8 @@ async def test_mutating_tool_waits_for_approval_and_accepts_edits(db, user_id):
     assert not task.done()
 
     # Another user cannot approve; unknown keys are ignored.
-    assert not g.gate.resolve(event["approval_id"], "someone-else", True)
-    assert g.gate.resolve(event["approval_id"], user_id, True, {"body": "hello", "bcc": "x@y.z"})
+    assert not await g.gate.resolve(event["approval_id"], "someone-else", True)
+    assert await g.gate.resolve(event["approval_id"], user_id, True, {"body": "hello", "bcc": "x@y.z"})
 
     assert await task == {"to": "a@b.c", "body": "hello"}
     assert [r.decision for r in await audit_rows(db)] == ["approved"]
@@ -90,7 +92,7 @@ async def test_rejection_and_timeout(db, user_id):
 
     task = asyncio.create_task(g.run_tool(ctx, "send_email", {"to": "x"}, echo))
     await asyncio.sleep(0.01)
-    g.gate.resolve(events[-1]["approval_id"], user_id, False)
+    await g.gate.resolve(events[-1]["approval_id"], user_id, False)
     with pytest.raises(ActionDenied) as rejected:
         await task
     assert rejected.value.decision is Decision.REJECTED
@@ -99,7 +101,7 @@ async def test_rejection_and_timeout(db, user_id):
         await g.run_tool(ctx, "send_email", {"to": "x"}, echo)
     assert expired.value.decision is Decision.TIMEOUT
     assert events[-1]["type"] == "approval_expired"
-    assert g.gate.pending_for_user(user_id) == []
+    assert await g.gate.pending_for_user(user_id) == []
 
 
 async def test_budget_and_rate_limit(db, user_id):

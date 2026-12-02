@@ -60,7 +60,14 @@ class Settings(BaseSettings):
     # ---- guardrails ----
     session_token_budget: int = 200_000
     session_cost_budget_usd: float = 2.0
+    # How long a conversation waits for a tap before moving on...
     approval_timeout_seconds: int = 300
+    # ...and how long an unanswered approval stays available in the Approvals inbox (parked) before it expires.
+    approval_ttl_seconds: int = 900
+    # Audit trail copies. A JSONL file under DATA_DIR/audit is always written; these add more destinations.
+    audit_webhook_url: str = ""
+    audit_webhook_secret: str = ""
+    audit_syslog: str = ""  # "host:514" (UDP) or a socket path such as /dev/log
     mutating_actions_per_hour: int = 20
 
     # ---- providers (fallbacks) ----

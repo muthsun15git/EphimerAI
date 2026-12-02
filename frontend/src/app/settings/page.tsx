@@ -852,7 +852,19 @@ function SettingsPage() {
         <VoiceCard />
       </Section>
 
-      <Section id="activity" title="Recent actions" description="Every external action the assistant attempted, with your decision.">
+      <Section
+        id="activity"
+        title="Recent actions"
+        description={
+          <>
+            Every external action the assistant attempted, with your decision.{" "}
+            <Link href="/activity/" className="text-cyan underline">
+              Open the full activity log
+            </Link>{" "}
+            to search, export and verify it.
+          </>
+        }
+      >
         <ActivityCard />
       </Section>
     </main>

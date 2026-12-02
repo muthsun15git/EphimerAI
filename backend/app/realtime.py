@@ -100,6 +100,8 @@ async def ws_session(websocket: WebSocket) -> None:
     env = await tool_env(state, user_id)
     cfg = env.cfg
     profile = None if guest else await state.accounts.profile(user_id)
+    # Looked up before `ready` goes out so no database work is left in flight if the device disconnects right away.
+    open_approvals = [] if guest else await state.guardrails.gate.pending_for_user(user_id)
     await conn.send_json({
         "type": "ready",
         "session_id": session.id,
@@ -113,7 +115,7 @@ async def ws_session(websocket: WebSocket) -> None:
             for modality in ("text", "vision", "stt", "tts", "image", "video")
         },
     })
-    for pending in state.guardrails.gate.pending_for_user(user_id):
+    for pending in open_approvals:
         await conn.send_json(pending.event())
 
     try:

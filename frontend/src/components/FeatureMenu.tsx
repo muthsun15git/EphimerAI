@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import Icon, { type IconName } from "@/components/Icon";
-import { fetchHelp, type HelpArticle } from "@/lib/api";
+import { api, fetchHelp, type HelpArticle } from "@/lib/api";
 
 /** What happens when a tile is tapped. */
 type Action =
@@ -36,6 +36,8 @@ const TILES: Tile[] = [
   { id: "social", label: "Social", hint: "Draft and post", icon: "megaphone", article: "social", action: { kind: "compose", text: "Draft a LinkedIn post about our latest news" } },
   { id: "images", label: "Images", hint: "Create pictures", icon: "image", article: "images", action: { kind: "compose", text: "Create an image of a lighthouse at sunrise" } },
   { id: "video", label: "Make video", hint: "Generate a clip", icon: "film", article: "video", action: { kind: "compose", text: "Make a 5 second video of waves on a beach" } },
+  { id: "approvals", label: "Approvals", hint: "Waiting for your OK", icon: "inbox", action: { kind: "route", href: "/approvals/" } },
+  { id: "activity", label: "Activity", hint: "What I've done", icon: "list", action: { kind: "route", href: "/activity/" } },
   { id: "recordings", label: "Recordings", hint: "Your saved clips", icon: "play", action: { kind: "route", href: "/recordings/" } },
   { id: "connections", label: "Connect", hint: "Drive, databases, ERP", icon: "plug", action: { kind: "route", href: "/connections/" } },
   { id: "account", label: "My account", hint: "Photo, email, key", icon: "user", action: { kind: "route", href: "/settings/#account" } },
@@ -68,6 +70,7 @@ export default function FeatureMenu({
 }) {
   const [articles, setArticles] = useState<HelpArticle[]>();
   const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [pending, setPending] = useState(0);
 
   useEffect(() => {
     fetchHelp()
@@ -76,6 +79,12 @@ export default function FeatureMenu({
         setSuggestions(r.suggestions);
       })
       .catch(() => setArticles([]));
+  }, []);
+
+  useEffect(() => {
+    api<{ pending_count: number }>("/api/approvals")
+      .then((r) => setPending(r.pending_count))
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -129,7 +138,10 @@ export default function FeatureMenu({
         <Icon name={t.icon} size={30} />
       </span>
       <span className="text-sm font-medium">{t.label}</span>
-      <span className="text-[11px] leading-tight text-muted">{setup ? "Needs setup" : t.hint}</span>
+      <span className="text-[11px] leading-tight text-muted">{setup ? "Needs setup" : t.id === "approvals" && pending > 0 ? `${pending} waiting` : t.hint}</span>
+      {t.id === "approvals" && pending > 0 && (
+        <span className="absolute top-2 right-2 grid h-5 min-w-5 place-items-center rounded-full bg-amber px-1 font-mono text-[11px] font-semibold text-obsidian">{pending}</span>
+      )}
     </>
   );
 

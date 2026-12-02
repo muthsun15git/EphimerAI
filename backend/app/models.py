@@ -59,6 +59,41 @@ class AuditLog(Base):
     detail: Mapped[str | None] = mapped_column(Text)
     tokens: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    # Tamper-evidence: each entry carries a keyed hash of itself and of the entry before it (see security/audit.py).
+    seq: Mapped[int | None] = mapped_column(Integer, unique=True, index=True)
+    prev_hash: Mapped[str | None] = mapped_column(String(64))
+    entry_hash: Mapped[str | None] = mapped_column(String(64))
+    approval_id: Mapped[str | None] = mapped_column(String(32), index=True)
+
+
+class Approval(Base):
+    """A human-in-the-loop approval for a state-changing action. Survives restarts.
+
+    The proposed arguments are stored encrypted (they can hold email bodies, ERP fields, SQL). `args_hash` pins
+    exactly what was proposed; `final_hash` pins what the person approved after any edits on the card.
+    """
+
+    __tablename__ = "approvals"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    session_id: Mapped[str | None] = mapped_column(String(64))
+    tool: Mapped[str] = mapped_column(String(96))
+    label: Mapped[str] = mapped_column(String(120), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    args_enc: Mapped[str] = mapped_column(Text)
+    args_hash: Mapped[str] = mapped_column(String(64))
+    final_hash: Mapped[str | None] = mapped_column(String(64))
+    # pending | approved | rejected | expired | cancelled | executed | failed
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    # True once the conversation that proposed it is no longer waiting (timed out, or the server restarted).
+    parked: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result_enc: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
 
 
 class Document(Base):

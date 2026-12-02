@@ -10,7 +10,7 @@ import Icon from "@/components/Icon";
 import Onboarding from "@/components/Onboarding";
 import VisionCapture, { CAMERA_EVENT } from "@/components/VisionCapture";
 import VoiceOrb from "@/components/VoiceOrb";
-import type { Me } from "@/lib/api";
+import { api, type Me } from "@/lib/api";
 import { AUTO_CAMERA_KEY } from "@/lib/prefs";
 import { useAssistant } from "@/lib/useAssistant";
 
@@ -53,6 +53,16 @@ function Workspace({ me }: { me: Me }) {
   const desktop = useIsDesktop();
   const composer = useRef<HTMLInputElement>(null);
   const welcomed = useRef(false);
+  const [waiting, setWaiting] = useState(0);
+
+  // How many approvals are waiting for this person (shown on the Menu button), kept fresh as cards change.
+  const approvalSig = assistant.feed.filter((i) => i.kind === "approval").map((i) => `${i.id}${(i as { state: string }).state}`).join(",");
+  useEffect(() => {
+    const load = () => api<{ pending_count: number }>("/api/approvals").then((r) => setWaiting(r.pending_count)).catch(() => undefined);
+    void load();
+    const timer = setInterval(load, 20000);
+    return () => clearInterval(timer);
+  }, [approvalSig]);
 
   // Once the connection is up: greet the person, show the menu, and (on phones) open the camera in selfie view.
   useEffect(() => {
@@ -103,6 +113,11 @@ function Workspace({ me }: { me: Me }) {
             className="flex items-center gap-1.5 rounded-full border border-cyan/50 px-3 py-1.5 text-sm text-cyan hover:bg-cyan/10"
           >
             <Icon name="grid" size={18} /> Menu
+            {waiting > 0 && (
+              <span className="grid h-5 min-w-5 place-items-center rounded-full bg-amber px-1 font-mono text-[11px] font-semibold text-obsidian" title={`${waiting} waiting for your approval`}>
+                {waiting}
+              </span>
+            )}
           </button>
           {budget && (
             <span className="hidden font-mono text-[11px] text-muted sm:inline" title="Session budget">

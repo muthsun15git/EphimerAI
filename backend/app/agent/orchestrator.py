@@ -85,6 +85,7 @@ class Session:
         self._audio_rate = 16_000
 
         self._turn: asyncio.Task | None = None
+        self._background: set[asyncio.Task] = set()
 
     # ---------------------------------------------------------------- inbound
 
@@ -122,11 +123,16 @@ class Session:
         elif kind == "interrupt":
             await self.interrupt()
         elif kind == "approval_response":
-            ok = self.state.guardrails.gate.resolve(
-                str(msg.get("approval_id", "")), self.user_id, bool(msg.get("approved")),
-                msg.get("params") if isinstance(msg.get("params"), dict) else None,
-            )
-            await self.conn.send_json({"type": "approval_ack", "approval_id": msg.get("approval_id"), "ok": ok})
+            approval_id = str(msg.get("approval_id", ""))
+            edited = msg.get("params") if isinstance(msg.get("params"), dict) else None
+            approved = bool(msg.get("approved"))
+            guardrails = self.state.guardrails
+            if guardrails.gate.is_live(approval_id):  # the turn that asked is waiting: answering is instant
+                await self._answer_approval(approval_id, approved, edited)
+            else:  # parked or left over from a restart: approving runs the action now, so don't block the socket
+                task = asyncio.create_task(self._answer_approval(approval_id, approved, edited))
+                self._background.add(task)
+                task.add_done_callback(self._background.discard)
         else:
             await self._error("unsupported", f"Unsupported message type: {kind}")
 
@@ -213,6 +219,11 @@ class Session:
             await self._error("internal", "Something went wrong handling that request.", turn_id)
         finally:
             await self._status("idle", turn_id)
+
+    async def _answer_approval(self, approval_id: str, approved: bool, edited: dict[str, Any] | None) -> None:
+        result = await self.state.guardrails.decide_parked(approval_id, self.user_id, approved, edited)
+        await self.conn.send_json({"type": "approval_ack", "approval_id": approval_id, "ok": result["ok"],
+                                   "status": result.get("status"), "message": result.get("message") or result.get("error")})
 
     # ---------------------------------------------------------------- scripted lines (greeting, account setup)
 

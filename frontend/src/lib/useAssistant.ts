@@ -8,7 +8,7 @@ import { type ConnectionStatus, type ServerEvent, WsClient } from "@/lib/wsClien
 
 export type AssistantState = "idle" | "listening" | "transcribing" | "thinking" | "speaking";
 
-export type ApprovalState = "pending" | "approved" | "rejected" | "expired";
+export type ApprovalState = "pending" | "approved" | "rejected" | "expired" | "executed" | "failed";
 
 export type CitationSource = { n: number; doc_id: string; title: string; where: string; snippet: string };
 
@@ -26,6 +26,11 @@ export type FeedItem =
       params: Record<string, unknown>;
       expiresAt: string;
       state: ApprovalState;
+      /** nobody answered while the conversation waited, so it sits in the Approvals inbox until it expires */
+      parked?: boolean;
+      /** what happened after approval (the tool's result, or why it failed) */
+      result?: string;
+      note?: string;
     }
   | { kind: "media"; id: string; mediaKind: "image" | "video"; url: string; prompt?: string; model?: string }
   | { kind: "video_job"; id: string; status: string; prompt?: string; error?: string }
@@ -163,15 +168,37 @@ export function useAssistant() {
             params: (e.params as Record<string, unknown>) ?? {},
             expiresAt: String(e.expires_at),
             state: "pending",
+            parked: !!e.parked,
           });
           if (navigator.vibrate) navigator.vibrate(60);
           break;
         case "approval_expired":
           patch("approval", String(e.approval_id), (i) => (i.state === "pending" ? { ...i, state: "expired" } : i));
           break;
-        case "approval_ack":
-          if (!e.ok) patch("approval", String(e.approval_id), (i) => ({ ...i, state: "expired" }));
+        case "approval_parked":
+          patch("approval", String(e.approval_id), (i) => (i.state === "pending" ? { ...i, parked: true, expiresAt: String(e.expires_at ?? i.expiresAt) } : i));
           break;
+        case "approval_update": {
+          // Decided or run from another device or the Approvals inbox.
+          const status = String(e.status) as ApprovalState;
+          patch("approval", String(e.approval_id), (i) => ({
+            ...i,
+            state: status,
+            parked: false,
+            result: e.result ? String(e.result) : i.result,
+            note: e.error ? String(e.error) : i.note,
+          }));
+          break;
+        }
+        case "approval_ack": {
+          const id = String(e.approval_id);
+          if (!e.ok) {
+            patch("approval", id, (i) => ({ ...i, state: "pending", note: String(e.message ?? "That couldn't be answered.") }));
+          } else if (e.status === "executed" || e.status === "failed") {
+            patch("approval", id, (i) => ({ ...i, state: e.status as ApprovalState, parked: false }));
+          }
+          break;
+        }
         case "media":
           upsert({
             kind: "media",
