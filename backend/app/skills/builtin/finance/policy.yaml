@@ -1,0 +1,8 @@
+version: 1
+allowed_tools: ["scope:documents", "scope:database", "scope:erp", "scope:cloud", "scope:email"]
+approvals: [create_erp_draft_document, write_sql, write_cloud_file]
+connections: [erp, database]
+sensitivity: restricted
+budget:
+  session_cost_usd: 2.0
+  actions_per_hour: 20

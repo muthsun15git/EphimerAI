@@ -66,6 +66,8 @@ function Item({ item, assistant }: { item: FeedItem; assistant: Assistant }) {
           {item.interrupted && <span className="ml-1 font-mono text-[11px] text-muted">(interrupted)</span>}
         </div>
       );
+    case "notice":
+      return <p className="text-center text-xs text-cyan">{item.text}</p>;
     case "snapshot":
       return (
         <div className="flex justify-end">

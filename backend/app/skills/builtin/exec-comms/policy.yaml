@@ -1,0 +1,7 @@
+version: 1
+allowed_tools: ["scope:email", "scope:social", "scope:media", "scope:documents", "scope:cloud"]
+approvals: [send_email, publish_post]
+connections: [email, social]
+sensitivity: internal
+budget:
+  session_cost_usd: 2.0

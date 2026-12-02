@@ -4,6 +4,7 @@ import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import AuthGate from "@/components/AuthGate";
 import FeatureMenu from "@/components/FeatureMenu";
+import RoleSwitcher from "@/components/RoleSwitcher";
 import Feed from "@/components/Feed";
 import { HelpPanel } from "@/components/Help";
 import Icon from "@/components/Icon";
@@ -170,6 +171,7 @@ function Workspace({ me }: { me: Me }) {
                 <VoiceOrb assistant={assistant} />
               </div>
             )}
+            <RoleSwitcher assistant={assistant} />
             <form onSubmit={submit} className="flex gap-2">
               <input
                 ref={composer}

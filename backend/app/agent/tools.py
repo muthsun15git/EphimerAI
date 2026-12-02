@@ -81,6 +81,12 @@ class ToolRegistry:
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
+    def names(self) -> set[str]:
+        return set(self._tools)
+
+    def scopes(self) -> set[str]:
+        return {t.policy.scope for t in self._tools.values()}
+
     def policies(self) -> list[ToolPolicy]:
         return [t.policy for t in self._tools.values()]
 

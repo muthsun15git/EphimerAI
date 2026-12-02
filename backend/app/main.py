@@ -16,6 +16,7 @@ from app.agent.tools import builtin_registry
 from app.api import (
     account_routes,
     approval_routes,
+    skill_routes,
     org_routes,
     audit_routes,
     auth_routes,
@@ -26,7 +27,7 @@ from app.api import (
     settings_routes,
 )
 from app.config import get_settings
-from app.connectors.manager import ConnectorManager
+from app.connectors.manager import CONNECTORS, ConnectorManager
 from app.cloud.service import CloudService
 from app.dbs.service import DatabaseService
 from app.docs.service import DocumentService
@@ -38,6 +39,7 @@ from app.router.modality_router import ModalityRouter
 from app.agent.parked import run_parked
 from app.security.accounts import AccountService
 from app.security.orgs import OrgService
+from app.skills import SkillRegistry
 from app.security.audit import AuditTrail, FileSink, SyslogSink, WebhookSink
 from app.security.auth import SessionSigner
 from app.security.guardrails import Guardrails
@@ -103,6 +105,11 @@ async def lifespan(app: FastAPI):
     app.state.router = ModalityRouter(settings, app.state.vault, db.sessionmaker)
     app.state.tools = builtin_registry()
     app.state.guardrails.register(*app.state.tools.policies())
+    app.state.skills = SkillRegistry(
+        settings.data_dir,
+        known_tools=frozenset(app.state.tools.names() | {n for c in CONNECTORS.values() for n in c.tools}),
+        known_scopes=frozenset(app.state.tools.scopes() | set(CONNECTORS) | {"help", "media", "documents", "database", "cloud"}),
+    )
     app.state.hub = realtime.Hub()
     guardrails = app.state.guardrails
     guardrails.notify = app.state.hub.broadcast  # tell every device when an approval is decided or runs
@@ -173,6 +180,7 @@ def create_app() -> FastAPI:
     app.include_router(settings_routes.router)
     app.include_router(approval_routes.router)
     app.include_router(org_routes.router)
+    app.include_router(skill_routes.router)
     app.include_router(audit_routes.router)
     app.include_router(connection_routes.router)
     app.include_router(document_routes.router)
