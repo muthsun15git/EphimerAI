@@ -21,6 +21,7 @@ from app.config import Settings
 COOKIE_NAME = "mca_session"
 GUEST_TTL_S = 2 * 3600
 REGISTRATION_REQUIRED = "registration_required"
+SUSPENDED = "Your access has been suspended. Please contact your administrator."
 
 
 @dataclass(frozen=True)
@@ -78,11 +79,13 @@ def allowed_user_id(request_settings: Settings, ident: Identity) -> str | None:
     return None
 
 
-def current_user_id(request: Request) -> str:
+async def current_user_id(request: Request) -> str:
     """FastAPI dependency: the id of a user who may use the app, or 401/403."""
     ident = current_identity(request)
     user_id = allowed_user_id(request.app.state.settings, ident)
     if user_id is not None:
+        if await request.app.state.orgs.is_suspended(user_id):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, SUSPENDED)
         return user_id
     if ident.kind == "guest":
         raise HTTPException(status.HTTP_403_FORBIDDEN, REGISTRATION_REQUIRED)

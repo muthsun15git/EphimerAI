@@ -190,6 +190,7 @@ function Workspace({ me }: { me: Me }) {
       {menuOpen && (
         <FeatureMenu
           name={me.display_name}
+          isAdmin={me.role === "owner" || me.role === "admin"}
           hasTextProvider={!(connection === "open" && providers.text && providers.text.length === 0)}
           onClose={() => setMenuOpen(false)}
           handlers={{

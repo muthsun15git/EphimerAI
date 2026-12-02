@@ -188,7 +188,7 @@ def test_register_then_sign_in_with_the_emailed_key_and_never_register_again(env
 
     me = sign_in(client, key)
     assert me == {"user_id": me["user_id"], "display_name": "Ada Lovelace", "registered": True, "email_hint": "a**@example.com",
-                  "phone": "+442079460958", "photo": True, "mail_enabled": True}
+                  "phone": "+442079460958", "photo": True, "mail_enabled": True, "role": "owner", "department": ""}
     assert client.get("/api/settings/providers").status_code == 200
 
     # signing in again later is just sign-in: no registration, same account

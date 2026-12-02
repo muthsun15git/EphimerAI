@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     audit_webhook_secret: str = ""
     audit_syslog: str = ""  # "host:514" (UDP) or a socket path such as /dev/log
     mutating_actions_per_hour: int = 20
+    # After the owner has registered, may anyone holding the setup code (ACCESS_CODE) still join as a member?
+    # Turn off for company use so people can only join with an invite from an administrator.
+    access_code_joins: bool = True
 
     # ---- providers (fallbacks) ----
     openai_api_key: str = ""

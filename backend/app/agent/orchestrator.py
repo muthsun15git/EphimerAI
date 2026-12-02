@@ -55,8 +55,10 @@ GUEST_MAX_TURNS = 30  # spoken/typed replies per guest session, to cap speech-pr
 
 
 class Session:
-    def __init__(self, state: Any, user_id: str, conn: "Connection", hub: "Hub", *, guest: bool = False):
+    def __init__(self, state: Any, user_id: str, conn: "Connection", hub: "Hub", *, guest: bool = False,
+                 principal: Any = None, limits: Any = None):
         self.state = state
+        self.principal = principal  # the organisation role and department this person acts under
         self.user_id = user_id
         self.guest = guest
         self.flow = Onboarding() if guest else None
@@ -64,7 +66,9 @@ class Session:
         self.conn = conn
         self.hub = hub
         self.id = uuid.uuid4().hex
-        self.budget = SessionBudget(state.settings.session_token_budget, state.settings.session_cost_budget_usd)
+        self.actions_per_hour = limits.actions_per_hour if limits else state.settings.mutating_actions_per_hour
+        self.budget = SessionBudget(limits.session_tokens if limits else state.settings.session_token_budget,
+                                    limits.session_cost_usd if limits else state.settings.session_cost_budget_usd)
         self.history: list[Message] = []
         self.tools: ToolRegistry = state.tools
 
@@ -409,6 +413,7 @@ class Session:
         actx = ActionContext(
             user_id=self.user_id, session_id=self.id, budget=self.budget,
             emit=lambda event: self.hub.broadcast(self.user_id, event), enabled_scopes=scopes,
+            principal=self.principal, actions_per_hour=self.actions_per_hour,
         )
         tctx = ToolContext(
             user_id=self.user_id, session_id=self.id, router=self.state.router, media=self.state.media,

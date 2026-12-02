@@ -10,6 +10,7 @@ from app.api.auth_routes import client_ip
 from app.mailer import MailError
 from app.security.accounts import MAX_PHOTO_BYTES, AccountError, generate_key, mask_email
 from app.security.auth import COOKIE_NAME, Identity, current_identity, current_user_id
+from app.security.orgs import OrgError
 from app.security.emails import already_registered_email, key_email
 
 log = logging.getLogger(__name__)
@@ -45,6 +46,13 @@ async def register(body: RegisterIn, request: Request, response: Response, ident
         result = await state.accounts.register(ident.user_id, body.name, body.email, body.phone)
     except AccountError as exc:
         raise _bad(exc) from exc
+
+    if result.status == "created":
+        try:  # applies the invite's role (or makes the first person the owner); a used-up invite stops the sign-up here
+            await state.orgs.activate(ident.user_id)
+        except OrgError as exc:
+            await state.accounts.undo_register(ident.user_id)
+            raise HTTPException(exc.http, exc.message) from exc
 
     mail = state.mailer
     shown: str | None = None
