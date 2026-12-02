@@ -67,6 +67,7 @@ class Category:
 CATEGORIES: tuple[Category, ...] = (
     Category("documents", "Unstructured documents", "Files the assistant can search and cite: Drive, OneDrive, SharePoint, folders."),
     Category("databases", "Databases", "Query your data. Connections are read-only unless you explicitly allow writes."),
+    Category("apis", "Other systems (APIs)", "Any service that publishes an OpenAPI/Swagger description: ticketing, CRM, internal tools. The assistant reads it and uses the API with your credentials."),
     Category("erp", "ERP & business systems", "Look up records and prepare documents in your ERP, with your own credentials."),
 )
 
@@ -106,6 +107,40 @@ SYNC = Field("sync", "Sync", "select", options=(("manual", "Manual only"), ("hou
              default="daily")
 
 _TYPES: tuple[ConnectionType, ...] = (
+    # ------------------------------------------------------------ any REST API
+    ConnectionType(
+        "openapi", "apis", "Any API (OpenAPI / Swagger)",
+        "Connect any service that has an OpenAPI or Swagger description, with an API key, token, login or client credentials.",
+        (
+            _NAME,
+            Field("spec_source", "API description", "select", default="url", options=(("url", "Download from an address"), ("paste", "Paste it here"))),
+            Field("spec_url", "Address of the description", "url", required=True, show_if={"spec_source": ("url",)},
+                  placeholder="https://api.example.com/openapi.json"),
+            Field("spec_text", "OpenAPI / Swagger (JSON or YAML)", "textarea", required=True, secret=True, show_if={"spec_source": ("paste",)}),
+            Field("base_url", "API address (optional)", "url", placeholder="https://api.example.com/v1",
+                  help="Where calls are sent. Leave empty to use the address the description gives."),
+            Field("auth", "Sign-in", "select", default="none", options=(
+                ("none", "None"), ("api_key_header", "API key in a header"), ("api_key_query", "API key in the address"),
+                ("bearer", "Bearer token"), ("basic", "User name and password"), ("oauth_cc", "OAuth client credentials"))),
+            Field("auth_name", "Header / parameter name", placeholder="X-API-Key", show_if={"auth": ("api_key_header", "api_key_query")}),
+            Field("api_key", "API key", "password", required=True, secret=True, show_if={"auth": ("api_key_header", "api_key_query")}),
+            Field("token", "Token", "password", required=True, secret=True, show_if={"auth": ("bearer",)}),
+            Field("username", "User name", required=True, secret=True, show_if={"auth": ("basic",)}),
+            Field("password", "Password", "password", required=True, secret=True, show_if={"auth": ("basic",)}),
+            Field("token_url", "Token address", "url", required=True, show_if={"auth": ("oauth_cc",)}, placeholder="https://auth.example.com/oauth/token"),
+            Field("client_id", "Client ID", required=True, show_if={"auth": ("oauth_cc",)}),
+            Field("client_secret", "Client secret", "password", required=True, secret=True, show_if={"auth": ("oauth_cc",)}),
+            Field("scope", "Scope (optional)", show_if={"auth": ("oauth_cc",)}),
+            Field("operations", "Operations the assistant may use", "textarea",
+                  help="One operation id per line. Leave empty to allow every read-only (GET) operation. Preview the ids with the Operations button."),
+            Field("allow_write", "Let the assistant change data", "checkbox", default=False,
+                  help="Then operations that create, update or delete (POST, PUT, PATCH, DELETE) can be used, but only the ones you list above, "
+                       "and each call shows its exact request for your approval first."),
+        ),
+        docs="Calls only go to public internet addresses unless your administrator has allowed an internal host. Credentials are stored "
+             "encrypted and added to requests on the server; the assistant never sees them.",
+        host_field="base_url",
+    ),
     # ------------------------------------------------------------ documents
     ConnectionType(
         "google_drive", "documents", "Google Drive", "Index files from My Drive or a shared drive.",

@@ -81,7 +81,10 @@ async def other_user(db):
 
 async def test_the_proposed_action_is_stored_encrypted_and_pinned_by_a_hash(env):
     task = asyncio.create_task(env.g.run_tool(env.ctx(), "send_email", dict(ARGS), lambda p: asyncio.sleep(0, "ok")))
-    await asyncio.sleep(0.01)
+    for _ in range(200):  # wait for the card rather than guessing how long the database takes (flaky under load)
+        if env.events:
+            break
+        await asyncio.sleep(0.01)
     card = env.events[0]
     row = await env.row(card["approval_id"])
     assert row.status == "pending" and row.user_id == env.user_id and row.tool == "send_email"

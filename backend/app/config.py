@@ -91,6 +91,14 @@ class Settings(BaseSettings):
     local_stt_base_url: str = ""
     local_stt_model: str = ""
 
+    # ---- universal API connector ----
+    # Hosts (names, addresses or CIDR ranges, comma separated) the API connector may reach even though they are on a private
+    # network. Empty means only public addresses. Only an administrator can set this.
+    api_allowed_hosts: str = ""
+    api_timeout_s: float = 20.0
+    api_max_response_kb: int = 1024
+    api_calls_per_minute: int = 60
+
     default_text_provider: str = "anthropic"
     default_vision_provider: str = "anthropic"
     default_stt_provider: str = "openai"

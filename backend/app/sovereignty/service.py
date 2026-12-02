@@ -15,7 +15,7 @@ from app.sovereignty.levels import INTERNAL, higher, parse_level
 from app.sovereignty.masking import DEFAULT_DETECTORS
 
 KIND = "connection"
-_CATEGORY_SCOPES = {"documents": ("documents", "cloud"), "databases": ("database", "database_write"), "erp": ("erp",)}
+_CATEGORY_SCOPES = {"documents": ("documents", "cloud"), "databases": ("database", "database_write"), "erp": ("erp",), "apis": ("api", "api_write")}
 SCOPE_OF = {s: cat for cat, scopes in _CATEGORY_SCOPES.items() for s in scopes}
 CATEGORY_OF_TYPE = {t.id: t.category for t in TYPES}
 

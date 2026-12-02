@@ -20,6 +20,6 @@ async def run_parked(state: Any, user_id: str, tool_name: str, args: dict[str, A
     ctx = ToolContext(
         user_id=user_id, session_id="inbox", router=state.router, media=state.media, video_jobs=state.video_jobs,
         emit=lambda event: state.hub.broadcast(user_id, event), env=env, docs=getattr(state, "docs", None),
-        cloud=getattr(state, "cloud", None), dbs=getattr(state, "dbs", None),
+        cloud=getattr(state, "cloud", None), dbs=getattr(state, "dbs", None), apis=getattr(state, "apis", None),
     )
     return str(await tool.handler(args, ctx))

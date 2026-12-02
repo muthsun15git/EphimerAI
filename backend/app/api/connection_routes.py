@@ -157,6 +157,9 @@ async def test_connection(
             result = await _run_oauth_test(request, user_id, ctype, conn_id, meta)
         elif ctype.category == "erp":
             result = await _run_erp_test(request, user_id, ctype, conn_id)
+        elif ctype.category == "apis":
+            request.app.state.apis.forget(user_id, conn_id)
+            result = await request.app.state.apis.test(user_id, conn_id)
         elif ctype.category == "databases":
             await request.app.state.dbs.forget(user_id, type_id, conn_id)  # always test with fresh settings
             result = await request.app.state.dbs.test(user_id, type_id, conn_id)
@@ -176,6 +179,7 @@ async def delete_connection(
         if not await request.app.state.vault.delete(db, user_id, KIND, _vault_name(type_id, conn_id)):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Connection not found")
     await request.app.state.dbs.forget(user_id, type_id, conn_id)
+    request.app.state.apis.forget(user_id, conn_id)
     # Files synced from this connection leave the assistant's knowledge with it.
     docs = request.app.state.docs
     for d in await docs.list_source(user_id, _vault_name(type_id, conn_id)):

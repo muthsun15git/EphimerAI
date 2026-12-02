@@ -39,6 +39,9 @@ async def tool_env(state: Any, user_id: str) -> ToolEnv:
     dbs = getattr(state, "dbs", None)
     if dbs is not None:
         connected |= await dbs.scopes(user_id)
+    apis = getattr(state, "apis", None)
+    if apis is not None:
+        connected |= await apis.scopes(user_id)
     return ToolEnv(cfg, connected)
 
 
@@ -55,6 +58,7 @@ class ToolContext:
     docs: Any = None  # DocumentService
     cloud: Any = None  # CloudService
     dbs: Any = None  # DatabaseService
+    apis: Any = None  # ApiService
     local_only: bool = False  # restricted data is involved: nothing may be sent to an outside model
 
 
@@ -319,9 +323,10 @@ READ_DOCUMENT_TOOL = Tool(
 def builtin_registry() -> ToolRegistry:
     registry = ToolRegistry()
     from app.cloud.tools import cloud_tools
+    from app.apis.tools import api_tools
     from app.dbs.tools import database_tools
 
-    for tool in [*cloud_tools(), *database_tools()]:
+    for tool in [*cloud_tools(), *database_tools(), *api_tools()]:
         registry.register(tool)
     registry.register(SEARCH_DOCUMENTS_TOOL)
     registry.register(READ_DOCUMENT_TOOL)

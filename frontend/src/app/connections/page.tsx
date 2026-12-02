@@ -228,9 +228,118 @@ function SyncSummary({ sync }: { sync: SyncInfo | null }) {
   );
 }
 
+type ApiOp = {
+  id: string;
+  method: string;
+  path: string;
+  summary: string;
+  read: boolean;
+  enabled: boolean;
+  params: { name: string; in: string; required: boolean; type: string }[];
+  body: { fields: Record<string, { type: string }>; required: string[] } | null;
+};
+
+/** Preview an API's operations, choose which the assistant may use, and try a read-only call. */
+function ApiOperations({ conn, onChange }: { conn: Connection; onChange: () => void }) {
+  const [ops, setOps] = useState<ApiOp[]>();
+  const [filter, setFilter] = useState("");
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [msg, setMsg] = useState<string>();
+  const [trying, setTrying] = useState<{ id: string; path: string; query: string; out?: string }>();
+  const canWrite = conn.values.allow_write === true;
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api<{ operations: ApiOp[] }>(`/api/apis/${conn.id}/operations`);
+      setOps(r.operations);
+      setChosen(new Set(r.operations.filter((o) => o.enabled).map((o) => o.id)));
+      setMsg(undefined);
+    } catch (err) {
+      setMsg(errorText(err));
+    }
+  }, [conn.id]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const save = async () => {
+    const reads = (ops ?? []).filter((o) => o.read);
+    const allReads = reads.every((o) => chosen.has(o.id));
+    const writes = (ops ?? []).filter((o) => !o.read && chosen.has(o.id)).map((o) => o.id);
+    const list = allReads && !writes.length ? "" : [...chosen].join("\n"); // empty means "every read-only operation"
+    try {
+      await api("/api/connections/openapi", { method: "PUT", body: JSON.stringify({ id: conn.id, values: { ...conn.values, operations: list } }) });
+      setMsg("Saved.");
+      onChange();
+      await load();
+    } catch (err) {
+      setMsg(errorText(err));
+    }
+  };
+  const tryIt = async () => {
+    if (!trying) return;
+    try {
+      const body = { operation: trying.id, path: JSON.parse(trying.path || "{}"), query: JSON.parse(trying.query || "{}") };
+      const r = await api<{ result: string }>(`/api/apis/${conn.id}/try`, { method: "POST", body: JSON.stringify(body) });
+      setTrying({ ...trying, out: r.result });
+    } catch (err) {
+      setTrying({ ...trying, out: err instanceof SyntaxError ? "Path and query must be JSON, e.g. {\"id\": \"42\"}." : errorText(err) });
+    }
+  };
+
+  const shown = (ops ?? []).filter((o) => !filter || `${o.id} ${o.path} ${o.summary}`.toLowerCase().includes(filter.toLowerCase())).slice(0, 80);
+  return (
+    <div className="space-y-2 rounded-lg border border-line bg-obsidian p-3">
+      {msg && <p className="text-xs text-muted">{msg}</p>}
+      {!ops && !msg && <p className="text-xs text-muted">Reading the API description…</p>}
+      {ops && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <input className={`${inputCls} !w-48`} placeholder="Filter operations" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter operations" />
+            <span className="text-xs text-muted">{chosen.size} of {ops.length} available to the assistant</span>
+            <Button variant="primary" onClick={() => void save()}>Save choice</Button>
+          </div>
+          <ul className="max-h-72 space-y-1 overflow-y-auto text-xs">
+            {shown.map((o) => (
+              <li key={o.id} className="rounded border border-line p-2">
+                <label className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    checked={chosen.has(o.id)}
+                    disabled={!o.read && !canWrite}
+                    onChange={(e) => setChosen((s) => { const n = new Set(s); if (e.target.checked) n.add(o.id); else n.delete(o.id); return n; })}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className={`mr-1 font-mono ${o.read ? "text-ok" : "text-amber"}`}>{o.method}</span>
+                    <span className="font-mono">{o.path}</span> <span className="text-muted">({o.id})</span>
+                    <span className="block text-muted">{o.summary}{!o.read && !canWrite ? " · turn on “Let the assistant change data” to allow" : ""}</span>
+                  </span>
+                  {o.read && o.enabled && (
+                    <button type="button" className="shrink-0 text-cyan hover:underline" onClick={() => setTrying({ id: o.id, path: "", query: "" })}>Try</button>
+                  )}
+                </label>
+                {trying?.id === o.id && (
+                  <div className="mt-2 space-y-1">
+                    {o.params.length > 0 && <p className="text-muted">Parameters: {o.params.map((p) => `${p.in} ${p.name}${p.required ? "*" : ""}`).join(", ")}</p>}
+                    <input className={inputCls} placeholder='path values as JSON, e.g. {"id": "42"}' value={trying.path} onChange={(e) => setTrying({ ...trying, path: e.target.value })} />
+                    <input className={inputCls} placeholder='query values as JSON, e.g. {"limit": 5}' value={trying.query} onChange={(e) => setTrying({ ...trying, query: e.target.value })} />
+                    <Button onClick={() => void tryIt()}>Run read-only call</Button>
+                    {trying.out && <pre className="max-h-40 overflow-auto rounded bg-charcoal p-2 font-mono whitespace-pre-wrap">{trying.out}</pre>}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
 function ConnectionCard({ conn, type, onEdit, onChange }: { conn: Connection; type: ConnType; onEdit: () => void; onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string>();
+  const [showOps, setShowOps] = useState(false);
   const st = statusOf(conn);
 
   const test = async () => {
@@ -296,11 +405,13 @@ function ConnectionCard({ conn, type, onEdit, onChange }: { conn: Connection; ty
         <Button onClick={() => void test()} disabled={busy}>
           {busy ? "Working…" : "Test"}
         </Button>
+        {conn.type === "openapi" && <Button onClick={() => setShowOps((s) => !s)}>{showOps ? "Hide operations" : "Operations"}</Button>}
         <Button onClick={onEdit}>Edit</Button>
         <Button variant="danger" onClick={() => void remove()}>
           Remove
         </Button>
       </div>
+      {showOps && conn.type === "openapi" && <ApiOperations conn={conn} onChange={onChange} />}
     </div>
   );
 }
