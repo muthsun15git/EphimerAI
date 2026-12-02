@@ -23,7 +23,7 @@ ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 SENSITIVITY = ("public", "internal", "restricted")
 ALWAYS_ALLOWED = frozenset({"get_help"})  # every role can ask what it can do (also keeps the tool list non-empty)
 FRONT_KEYS = {"id", "name", "icon", "department", "description", "voice", "keywords", "examples"}
-POLICY_KEYS = {"version", "allowed_tools", "approvals", "connections", "sensitivity", "budget", "allowed_roles", "memory"}
+POLICY_KEYS = {"version", "allowed_tools", "approvals", "connections", "sensitivity", "budget", "allowed_roles", "memory", "masking"}
 BUDGET_KEYS = {"session_tokens": int, "session_cost_usd": float, "actions_per_hour": int}
 ICONS = {"mic", "camera", "video", "file", "database", "briefcase", "mail", "megaphone", "image", "film", "inbox", "list",
          "play", "plug", "user", "users", "gear", "help", "sparkle"}
@@ -51,6 +51,7 @@ class Skill:
     budget: dict[str, float] = field(default_factory=dict)
     allowed_roles: tuple[str, ...] = ROLES
     carry_history: bool = True
+    masking: tuple[str, ...] = ()  # detectors to mask before text reaches a cloud model (empty: leave to the organisation)
     version: int = 1
     source: str = "builtin"  # builtin | org
     digest: str = ""
@@ -184,6 +185,21 @@ def parse_pack(skill_md: str, policy_yaml: str, *, source: str = "builtin", know
     memory = pol.get("memory") or {}
     if not isinstance(memory, dict) or set(memory) - {"carry_history"} or not isinstance(memory.get("carry_history", True), bool):
         raise SkillError("memory may contain only carry_history: true or false")
+    masking_raw = pol.get("masking", [])
+    if masking_raw is True:
+        from app.sovereignty.masking import DEFAULT_DETECTORS
+
+        masking_raw = list(DEFAULT_DETECTORS)
+    if masking_raw in (False, None):
+        masking_raw = []
+    if not isinstance(masking_raw, list):
+        raise SkillError("masking must be true or a list of detector names")
+    from app.sovereignty.masking import MaskingError, expand_detectors
+
+    try:
+        masking = tuple(expand_detectors([str(x) for x in masking_raw]))
+    except MaskingError as exc:
+        raise SkillError(f"masking: {exc}") from None
     version = pol.get("version", 1)
     if isinstance(version, bool) or not isinstance(version, int) or not 1 <= version <= 10_000:
         raise SkillError("version must be a whole number from 1")
@@ -197,7 +213,7 @@ def parse_pack(skill_md: str, policy_yaml: str, *, source: str = "builtin", know
         keywords=tuple(k.casefold() for k in _list(meta.get("keywords"), "keywords", max_items=60, max_len=40)),
         examples=_list(meta.get("examples"), "examples", max_items=12, max_len=160), sop=body,
         allowed_tools=allowed, approvals=approvals, connections=connections, sensitivity=sensitivity, budget=budget,
-        allowed_roles=tuple(roles), carry_history=bool(memory.get("carry_history", True)), version=version, source=source,
+        allowed_roles=tuple(roles), carry_history=bool(memory.get("carry_history", True)), masking=masking, version=version, source=source,
         digest=hashlib.sha256((skill_md + "\0" + policy_yaml).encode()).hexdigest()[:16],
     )
 

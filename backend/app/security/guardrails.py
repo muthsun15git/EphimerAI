@@ -45,6 +45,7 @@ log = logging.getLogger(__name__)
 Emit = Callable[[dict[str, Any]], Awaitable[None]]
 
 
+EGRESS_SCOPES = frozenset({"media"})  # tools whose input goes to an outside generation service
 _STRICT = {Effect.ALLOW: 0, Effect.REQUIRE_APPROVAL: 1, Effect.DENY: 2}
 
 
@@ -217,6 +218,7 @@ class ActionContext:
     principal: Any = None  # app.policy.Principal; None means no organisation rules apply (tests, background jobs)
     actions_per_hour: int | None = None  # this person's limit; the server-wide setting when unset
     skill: Any = None  # the active role pack: may narrow the tools, never widen them
+    sovereign: Any = None  # the conversation (data sensitivity): restricted data may not go to outside services
 
 
 # Runs an approved action with no conversation attached: (user_id, tool, arguments) -> result text.
@@ -273,6 +275,8 @@ class Guardrails:
             await self.audit(ctx, tool, Decision.DENIED, "skipped", params, str(exc))
             raise
 
+        if ctx.sovereign is not None and policy.scope in EGRESS_SCOPES and await ctx.sovereign.level_for_call(policy.scope) == "restricted":
+            await self._deny(ctx, tool, params, "This conversation holds restricted data, which can't be sent to an outside image or video service.")
         verdict = await self._org_verdict(ctx.principal, policy)
         if ctx.skill is not None:
             by_role = ctx.skill.check(tool, policy.scope)

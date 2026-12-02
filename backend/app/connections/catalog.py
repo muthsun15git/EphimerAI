@@ -7,7 +7,7 @@ into the encrypted vault; everything else is stored as non-secret metadata so
 it can be shown back to the user.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 FieldKind = Literal["text", "password", "url", "number", "select", "textarea", "checkbox"]
@@ -105,7 +105,7 @@ ALLOW_WRITE = Field("allow_write", "Let the assistant create files here", "check
 SYNC = Field("sync", "Sync", "select", options=(("manual", "Manual only"), ("hourly", "Every hour"), ("daily", "Daily")),
              default="daily")
 
-TYPES: tuple[ConnectionType, ...] = (
+_TYPES: tuple[ConnectionType, ...] = (
     # ------------------------------------------------------------ documents
     ConnectionType(
         "google_drive", "documents", "Google Drive", "Index files from My Drive or a shared drive.",
@@ -273,6 +273,16 @@ TYPES: tuple[ConnectionType, ...] = (
         host_field="base_url",
     ),
 )
+
+SENSITIVITY = Field(
+    "sensitivity", "How sensitive is this data?", "select", default="internal",
+    options=(("public", "Public"), ("internal", "Internal (default)"), ("restricted", "Restricted: only the local model may see it")),
+    help="Restricted data is never sent to a cloud model. Once the assistant reads it, the conversation stays on the local "
+         "model (and no outside image or video services) until you start a new one. If a local model isn't set up, the "
+         "assistant will refuse instead. Note: documents are turned into searchable form with OpenAI when they are indexed, "
+         "so keep truly restricted files out of the index unless a local model handles embeddings.")
+# Every kind of connection can be marked, so an organisation can say "this ERP / this database / this folder is restricted".
+TYPES: tuple[ConnectionType, ...] = tuple(replace(t, fields=(*t.fields, SENSITIVITY)) for t in _TYPES)
 
 TYPES_BY_ID: dict[str, ConnectionType] = {t.id: t for t in TYPES}
 

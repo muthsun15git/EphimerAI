@@ -325,7 +325,10 @@ class DocumentService:
     async def search(
         self, user_id: str, query: str, *, top_k: int = 6, doc_ids: set[str] | None = None,
         source: str | None = None, use_rewrite: bool = True, use_rerank: bool = True,
+        local_only: bool = False,
     ) -> list[Passage]:
+        """`local_only` keeps the query and the passages on this server: keyword search only, no embedding, rewriting or
+        reranking by an outside model (used when the conversation holds restricted data)."""
         ui = await self._load(user_id)
         if ui is None:
             return []
@@ -334,7 +337,9 @@ class DocumentService:
             in_source = {c["doc_id"] for c in ui.chunks if c["source"] == source or c["source"].split(":")[0] == source}
             allowed_docs = in_source if allowed_docs is None else allowed_docs & in_source
         mask = ui.index.mask(allowed_docs)
-        embedder = await self._embedder_factory(user_id)
+        if local_only:
+            use_rewrite = use_rerank = False
+        embedder = None if local_only else await self._embedder_factory(user_id)
 
         light = None
         if use_rewrite or use_rerank:
@@ -343,16 +348,19 @@ class DocumentService:
             except Exception:
                 log.info("No light model available; searching without rewrite/rerank")
         # Rewriting and embedding the user's own wording are independent, so run them together.
-        if use_rewrite and light is not None:
+        if local_only:
+            first, alternatives = None, []
+        elif use_rewrite and light is not None:
             first, alternatives = await asyncio.gather(embedder.embed([query]), llm_steps.rewrite(light, query))
         else:
             first, alternatives = await embedder.embed([query]), []
         queries = [query, *alternatives]
-        qvecs = first if not alternatives else np.vstack([first, await embedder.embed(alternatives)])
+        qvecs = None if local_only else (first if not alternatives else np.vstack([first, await embedder.embed(alternatives)]))
         rankings: list[tuple[list[int], float]] = []
         for i, q in enumerate(queries):
             weight = 2.0 if i == 0 else 1.0  # the user's own wording counts double
-            rankings.append((ui.index.dense(qvecs[i], CANDIDATES, mask), weight))
+            if qvecs is not None:
+                rankings.append((ui.index.dense(qvecs[i], CANDIDATES, mask), weight))
             rankings.append((ui.index.bm25(q, CANDIDATES, mask), weight))
         fused = rrf(rankings)
         pool = fused[:RERANK_POOL]

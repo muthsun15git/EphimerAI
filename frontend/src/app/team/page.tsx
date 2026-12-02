@@ -203,7 +203,11 @@ const EXAMPLE = `{
   },
   "tools": [
     { "match": "scope:erp", "roles": ["member"], "effect": "require_approval" }
-  ]
+  ],
+  "sovereignty": {
+    "sources": { "erp": "restricted" },
+    "masking": { "enabled": true, "patterns": [{ "name": "PO", "regex": "PO-[0-9]{6}" }] }
+  }
 }`;
 
 function Limits({ flash }: { flash: (ok: boolean, text: string) => void }) {

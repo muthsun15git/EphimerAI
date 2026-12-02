@@ -55,6 +55,7 @@ class ToolContext:
     docs: Any = None  # DocumentService
     cloud: Any = None  # CloudService
     dbs: Any = None  # DatabaseService
+    local_only: bool = False  # restricted data is involved: nothing may be sent to an outside model
 
 
 Handler = Callable[[dict[str, Any], ToolContext], Awaitable[str]]
@@ -239,7 +240,8 @@ async def _search_documents(args: dict[str, Any], ctx: ToolContext) -> str:
         return "Give a search query."
     top_k = max(1, min(int(args.get("max_results") or 6), 10))
     try:
-        passages = await ctx.docs.search(ctx.user_id, query, top_k=top_k, source=args.get("source") or None)
+        passages = await ctx.docs.search(ctx.user_id, query, top_k=top_k, source=args.get("source") or None,
+                                         local_only=ctx.local_only)
     except DocumentError as exc:
         return str(exc)
     await ctx.emit({"type": "citations", "query": query, "sources": [p.public() for p in passages]})

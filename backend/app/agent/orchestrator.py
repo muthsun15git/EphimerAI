@@ -19,7 +19,9 @@ from typing import TYPE_CHECKING, Any
 
 from app.agent.prompts import build_system_prompt
 from app.agent.roles import RolesMixin
+from app.agent.sovereign import SovereignMixin
 from app.agent.tools import ToolContext, ToolRegistry, tool_env
+from app.sovereignty import RESTRICTED
 from app.agent.voice import SentenceChunker, pcm16_stats, pcm16_to_wav, speakable
 from app.onboarding import GUEST_GREETING, Move, Onboarding, greeting_for, interpret
 from app.router.providers.base import TTS_SAMPLE_RATE
@@ -27,6 +29,7 @@ from app.router.types import (
     ChatDone,
     ChatResult,
     ImagePart,
+    LocalModelRequired,
     Message,
     ProviderError,
     TextDelta,
@@ -55,7 +58,7 @@ GUEST_MESSAGES = {"ping", "settings", "greet", "onboarding", "text", "audio_star
 GUEST_MAX_TURNS = 30  # spoken/typed replies per guest session, to cap speech-provider use
 
 
-class Session(RolesMixin):
+class Session(RolesMixin, SovereignMixin):
     def __init__(self, state: Any, user_id: str, conn: "Connection", hub: "Hub", *, guest: bool = False,
                  principal: Any = None, limits: Any = None):
         self.state = state
@@ -123,6 +126,8 @@ class Session(RolesMixin):
             self.start_scripted(self._greet(msg.get("hour"), bool(msg.get("speak", True))))
         elif kind == "onboarding":
             self.start_scripted(self._onboarding_action(str(msg.get("action", ""))))
+        elif kind == "reset":
+            await self.reset_conversation()
         elif kind == "skill":
             if await self.set_skill(str(msg.get("skill", ""))[:40]) is None and msg.get("skill") != "auto":
                 await self._error("unknown_role", "That role isn't available to you.")
@@ -220,6 +225,8 @@ class Session(RolesMixin):
             raise
         except BudgetExceeded as exc:
             await self._error("budget_exceeded", str(exc), turn_id)
+        except LocalModelRequired as exc:
+            await self._blocked(exc, turn_id)
         except ProviderError as exc:
             await self._error("provider_error", f"{exc.provider}: {exc.message}", turn_id)
         except Exception:
@@ -252,6 +259,19 @@ class Session(RolesMixin):
         except Exception:
             log.exception("Scripted exchange failed")
             await self._error("internal", "Something went wrong handling that request.")
+
+    async def _blocked(self, exc: LocalModelRequired, turn_id: str | None) -> None:
+        """Restricted data needs a local model that isn't there. Say so, and never fall back to the cloud."""
+        what = "speech recognition" if "speech-to-text" in exc.needs else "a language model"
+        await self.state.guardrails.trail.write(
+            user_id=self.user_id, session_id=self.id, action="sovereignty.blocked", decision="denied", status="skipped",
+            params={"needs": exc.needs}, detail="Restricted data and no local model: nothing was sent to a cloud provider.")
+        await self._error(
+            "local_model_required",
+            f"This conversation involves restricted data, which may only be handled on this server's own models. "
+            f"{exc.message} " + ("Type your message instead, or ask your administrator to set up local speech recognition."
+                                 if what == "speech recognition" else "Ask your administrator to set one up, or start a new conversation."),
+            turn_id)
 
     async def _say(self, text: str, *, speak: bool = True, turn_id: str | None = None) -> None:
         """Show a fixed line from the assistant and speak it with the normal voice pipeline."""
@@ -323,7 +343,7 @@ class Session(RolesMixin):
                 )
                 return ""
             audio, mime = pcm16_to_wav(audio, self._audio_rate), "audio/wav"
-        stt = await self.state.router.get(self.user_id, "stt")
+        stt = await self.speech_adapter("stt")  # at the restricted level this is the local speech server or nothing
         transcript = await stt.transcribe(audio, mime, language=self.language)
         # Levels only, never content: tells silent/clipped mics apart from STT trouble.
         log.info("Utterance %s -> %d chars transcribed", stats or f"{len(audio)} bytes {mime}", len(transcript.text))
@@ -357,7 +377,12 @@ class Session(RolesMixin):
             for _step in range(MAX_TOOL_STEPS):
                 self.budget.ensure_available()
                 modality = "vision" if self._latest_image_index() is not None else "text"
-                llm = await self.state.router.get(self.user_id, modality)
+                try:
+                    llm = await self.llm_for(modality)
+                except LocalModelRequired:
+                    if _step == 0 and self.history and self.history[-1].role == "user":
+                        self.history.pop()  # keep the conversation valid: this message was never answered
+                    raise
                 await self._status("thinking", turn_id)
                 result: ChatResult | None = None
                 partial = []
@@ -423,7 +448,7 @@ class Session(RolesMixin):
         actx = ActionContext(
             user_id=self.user_id, session_id=self.id, budget=self.budget,
             emit=lambda event: self.hub.broadcast(self.user_id, event), enabled_scopes=scopes,
-            principal=self.principal, actions_per_hour=self.actions_per_hour, skill=self.skill,
+            principal=self.principal, actions_per_hour=self.actions_per_hour, skill=self.skill, sovereign=self,
         )
         tctx = ToolContext(
             user_id=self.user_id, session_id=self.id, router=self.state.router, media=self.state.media,
@@ -444,9 +469,11 @@ class Session(RolesMixin):
                 await self._tool_status(turn_id, call, "error", error)
                 continue
             try:
+                tctx.local_only = await self.level_for_call(tool.policy.scope) == RESTRICTED  # this call must stay on this server
                 output = await guardrails.run_tool(
                     actx, call.name, call.arguments, lambda params, t=tool: t.handler(params, tctx), summary=summary
                 )
+                await self.note_result(call.name, tool.policy.scope)
                 results.append(ToolResult(call.id, call.name, str(output)))
                 await self._tool_status(turn_id, call, "done", summary)
                 if tool.policy.scope not in ("media", "help", "documents", "database"):  # these emit their own cards
@@ -556,20 +583,22 @@ class TtsPipeline:
 
     async def _run(self) -> None:
         conn = self.session.conn
-        try:
-            tts = await self.session.state.router.get(self.session.user_id, "tts")
-        except ProviderError as exc:
-            await self.session._error("tts_unavailable", exc.message, self.turn_id)
-            while await self.sentences.get() is not None:
-                pass
-            return
+        silent_notice = False
 
         slots = asyncio.Semaphore(self.PREFETCH)
         order: asyncio.Queue[asyncio.Queue | None] = asyncio.Queue()
         synth_tasks: deque[asyncio.Task] = deque()
 
         async def synthesize(text: str, out: asyncio.Queue) -> None:
+            nonlocal silent_notice
             try:
+                # Resolved for each sentence: the conversation can become restricted part-way through a reply.
+                tts = await self.session.speech_adapter("tts")
+                if tts is None:
+                    if not silent_notice:
+                        silent_notice = True
+                        await self.session.conn.send_json({"type": "notice", "text": "Restricted data: no local voice is set up, so I won't speak this aloud. The text is on screen."})
+                    return
                 async for chunk in tts.stream_speech(speakable(text), voice=self.session.voice):
                     await out.put(chunk)
             except ProviderError as exc:
