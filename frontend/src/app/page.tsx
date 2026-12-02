@@ -1,13 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import AuthGate from "@/components/AuthGate";
+import FeatureMenu from "@/components/FeatureMenu";
 import Feed from "@/components/Feed";
 import { HelpPanel } from "@/components/Help";
-import VisionCapture from "@/components/VisionCapture";
+import Icon from "@/components/Icon";
+import Onboarding from "@/components/Onboarding";
+import VisionCapture, { CAMERA_EVENT } from "@/components/VisionCapture";
 import VoiceOrb from "@/components/VoiceOrb";
+import type { Me } from "@/lib/api";
+import { AUTO_CAMERA_KEY } from "@/lib/prefs";
 import { useAssistant } from "@/lib/useAssistant";
+
 
 function useIsDesktop() {
   const [desktop, setDesktop] = useState(false);
@@ -21,12 +27,52 @@ function useIsDesktop() {
   return desktop;
 }
 
-function Workspace() {
+/** A phone-sized screen with a touch pointer. */
+const isPhone = () => window.matchMedia("(max-width: 1023px) and (pointer: coarse)").matches;
+
+function Avatar({ me }: { me: Me }) {
+  const initial = (me.display_name || "?").trim().charAt(0).toUpperCase();
+  return (
+    <Link href="/settings/#account" aria-label="My account" className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-charcoal font-mono text-sm text-cyan hover:border-cyan">
+      {me.photo ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src="/api/account/photo" alt="" className="h-full w-full object-cover" />
+      ) : (
+        initial
+      )}
+    </Link>
+  );
+}
+
+function Workspace({ me }: { me: Me }) {
   const assistant = useAssistant();
   const { connection, budget, providers } = assistant;
   const [text, setText] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const desktop = useIsDesktop();
+  const composer = useRef<HTMLInputElement>(null);
+  const welcomed = useRef(false);
+
+  // Once the connection is up: greet the person, show the menu, and (on phones) open the camera in selfie view.
+  useEffect(() => {
+    if (connection !== "open" || welcomed.current) return;
+    welcomed.current = true;
+    assistant.greet();
+    setMenuOpen(true);
+    let autoCamera = true;
+    try {
+      autoCamera = localStorage.getItem(AUTO_CAMERA_KEY) !== "off";
+    } catch {
+      /* default: on */
+    }
+    if (autoCamera && isPhone()) window.dispatchEvent(new CustomEvent(CAMERA_EVENT, { detail: { action: "start" } }));
+  }, [assistant, connection]);
+
+  const compose = useCallback((value: string) => {
+    setText(value);
+    setTimeout(() => composer.current?.focus(), 50);
+  }, []);
 
   useEffect(() => {
     if (connection === "unauthorized") window.location.reload(); // session expired: show sign-in
@@ -50,28 +96,36 @@ function Workspace() {
           <h1 className="font-mono text-sm tracking-widest uppercase">Claw</h1>
           {connection !== "open" && <span className="font-mono text-[11px] text-amber">{connection}…</span>}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            className="flex items-center gap-1.5 rounded-full border border-cyan/50 px-3 py-1.5 text-sm text-cyan hover:bg-cyan/10"
+          >
+            <Icon name="grid" size={18} /> Menu
+          </button>
           {budget && (
             <span className="hidden font-mono text-[11px] text-muted sm:inline" title="Session budget">
               ${budget.cost_used_usd.toFixed(3)} / ${budget.cost_limit_usd.toFixed(2)}
             </span>
           )}
-          <button type="button" onClick={assistant.clearFeed} className="font-mono text-[11px] text-muted uppercase hover:text-ink">
+          <button type="button" onClick={assistant.clearFeed} className="hidden font-mono text-[11px] text-muted uppercase hover:text-ink sm:inline">
             Clear
           </button>
           <button
             type="button"
             onClick={() => setHelpOpen(true)}
-            className="rounded-md border border-line px-2.5 py-1 font-mono text-[11px] uppercase hover:border-cyan hover:text-cyan"
+            className="hidden rounded-md border border-line px-2.5 py-1 font-mono text-[11px] uppercase hover:border-cyan hover:text-cyan sm:inline"
           >
             Help
           </button>
-          <Link href="/connections/" className="rounded-md border border-line px-2.5 py-1 font-mono text-[11px] uppercase hover:border-cyan hover:text-cyan">
+          <Link href="/connections/" className="hidden rounded-md border border-line px-2.5 py-1 font-mono text-[11px] uppercase hover:border-cyan hover:text-cyan sm:inline">
             Connect
           </Link>
-          <Link href="/settings/" className="rounded-md border border-line px-2.5 py-1 font-mono text-[11px] uppercase hover:border-cyan hover:text-cyan">
+          <Link href="/settings/" className="hidden rounded-md border border-line px-2.5 py-1 font-mono text-[11px] uppercase hover:border-cyan hover:text-cyan sm:inline">
             Settings
           </Link>
+          <Avatar me={me} />
         </div>
       </header>
 
@@ -103,6 +157,7 @@ function Workspace() {
             )}
             <form onSubmit={submit} className="flex gap-2">
               <input
+                ref={composer}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder="Type a message…"
@@ -117,10 +172,30 @@ function Workspace() {
         </main>
       </div>
       <HelpPanel open={helpOpen} onClose={() => setHelpOpen(false)} onAsk={(q) => void assistant.sendText(q)} />
+      {menuOpen && (
+        <FeatureMenu
+          name={me.display_name}
+          hasTextProvider={!(connection === "open" && providers.text && providers.text.length === 0)}
+          onClose={() => setMenuOpen(false)}
+          handlers={{
+            onTalk: () => void (assistant.vadOn || assistant.toggleVad()),
+            onCamera: () => window.dispatchEvent(new CustomEvent(CAMERA_EVENT, { detail: { action: "start" } })),
+            onRecord: () => window.dispatchEvent(new CustomEvent(CAMERA_EVENT, { detail: { action: "arm" } })),
+            onCompose: compose,
+            onHelp: () => setHelpOpen(true),
+          }}
+        />
+      )}
     </div>
   );
 }
 
+/** Someone who only entered the setup code: the assistant greets them and walks them through creating an account. */
+function GuestOnboarding() {
+  const assistant = useAssistant();
+  return <Onboarding assistant={assistant} />;
+}
+
 export default function Page() {
-  return <AuthGate>{() => <Workspace />}</AuthGate>;
+  return <AuthGate>{(me) => (me.registered ? <Workspace me={me} /> : <GuestOnboarding />)}</AuthGate>;
 }

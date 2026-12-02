@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AudioEngine, type MicFrame } from "@/lib/audio";
+import { type AudioEngine, getAudioEngine, type MicFrame } from "@/lib/audio";
 import { type HelpArticle, wsUrl } from "@/lib/api";
 import { EnergyVad } from "@/lib/vad";
 import { type ConnectionStatus, type ServerEvent, WsClient } from "@/lib/wsClient";
@@ -66,9 +66,13 @@ export function useAssistant() {
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string>();
   const [prefs, setPrefsState] = useState<VoicePrefs>({ tts: true, voice: "", language: "" });
+  const [guest, setGuest] = useState(false);
+  const [onboardingStep, setOnboardingStep] = useState("ask");
+  // A command from the server's scripted conversation ("capture" = fire the shutter); `n` makes repeats distinct.
+  const [onboardingCmd, setOnboardingCmd] = useState<{ cmd: string; n: number }>();
 
   const ws = useRef<WsClient>(undefined);
-  const audio = useMemo(() => new AudioEngine(), []);
+  const audio: AudioEngine = useMemo(() => getAudioEngine(), []);
   const vad = useRef(new EnergyVad());
   const ttsRate = useRef(24000);
   const preroll = useRef<Int16Array[]>([]);
@@ -103,6 +107,13 @@ export function useAssistant() {
           setTools(e.tools as string[]);
           setConnected((e.connected as string[]) ?? []);
           setProviders((e.providers as Record<string, string[]>) ?? {});
+          setGuest(!!e.guest);
+          break;
+        case "onboarding":
+          setOnboardingStep(String(e.step));
+          break;
+        case "onboarding_cmd":
+          setOnboardingCmd((c) => ({ cmd: String(e.cmd), n: (c?.n ?? 0) + 1 }));
           break;
         case "status":
           setState(e.state as AssistantState);
@@ -407,6 +418,20 @@ export function useAssistant() {
 
   const clearFeed = useCallback(() => setFeed([]), []);
 
+  /** Ask the assistant to greet the person (it speaks only if audio is already unlocked, so nothing autoplays). */
+  const greet = useCallback(() => {
+    ws.current?.send({ type: "greet", hour: new Date().getHours(), speak: audio.ctx?.state === "running" });
+  }, [audio]);
+
+  /** A tapped answer in the scripted account setup: yes, no, skip_photo, photo_saved, use_photo, retake. */
+  const onboardingAction = useCallback(
+    async (action: string) => {
+      await audio.unlock().catch(() => undefined);
+      ws.current?.send({ type: "onboarding", action });
+    },
+    [audio],
+  );
+
   return {
     audio,
     connection,
@@ -420,6 +445,11 @@ export function useAssistant() {
     recording,
     micError,
     prefs,
+    guest,
+    onboardingStep,
+    onboardingCmd,
+    greet,
+    onboardingAction,
     sendText,
     sendFrame,
     startPushToTalk,
