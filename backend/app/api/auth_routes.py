@@ -22,7 +22,7 @@ from app.connectors.oauth import OAuthError
 from app.mailer import MailError
 from app.models import Account, User
 from app.security.accounts import generate_key
-from app.security.auth import COOKIE_NAME, Identity, current_identity, current_user_id
+from app.security.auth import COOKIE_NAME, SUSPENDED, Identity, current_identity, current_user_id
 from app.security.emails import key_email
 
 log = logging.getLogger(__name__)
@@ -51,6 +51,8 @@ class MeOut(BaseModel):
     phone: str | None = None
     photo: bool = False
     mail_enabled: bool = False
+    role: str | None = None
+    department: str = ""
 
 
 def client_ip(request: Request) -> str:
@@ -85,6 +87,17 @@ async def _setup_code_session(request: Request) -> tuple[str, str]:
         return guest.id, "guest"
 
 
+async def _invite_session(request: Request, invite: Any) -> tuple[str, str]:
+    """A guest session for someone holding a valid invite; registering completes the join."""
+    state = request.app.state
+    async with state.db.sessionmaker() as db:
+        guest = User(display_name=GUEST_NAME)
+        db.add(guest)
+        await db.commit()
+    await state.orgs.begin_join(guest.id, invite)
+    return guest.id, "guest"
+
+
 async def _me(state: Any, user_id: str, kind: str) -> MeOut:
     registered = kind == "user"
     async with state.db.sessionmaker() as db:
@@ -92,11 +105,13 @@ async def _me(state: Any, user_id: str, kind: str) -> MeOut:
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unknown user")
     profile = await state.accounts.profile(user_id) if registered else None
+    who = await state.orgs.principal(user_id) if registered else None
     return MeOut(
         user_id=user.id, display_name=profile["name"] if profile else (user.display_name if registered else GUEST_NAME),
         registered=registered,
         email_hint=profile["email_hint"] if profile else None, phone=profile["phone"] if profile else None,
         photo=bool(profile and profile["photo"]), mail_enabled=state.mailer.configured,
+        role=who.role if who else None, department=who.department if who else "",
     )
 
 
@@ -112,8 +127,14 @@ async def login(body: LoginIn, request: Request, response: Response) -> MeOut:
     code = body.code.strip()
     user_id: str | None = await state.accounts.login_with_key(code)
     kind = "user"
+    if user_id is not None and await state.orgs.is_suspended(user_id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, SUSPENDED)
     if user_id is None and hmac.compare_digest(code.encode(), state.settings.access_code.encode()):
+        if not state.settings.access_code_joins and await state.orgs.has_owner():
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "This server only accepts invitations. Ask your administrator for an invite code.")
         user_id, kind = await _setup_code_session(request)
+    if user_id is None and (invite := await state.orgs.find_invite(code)) is not None:
+        user_id, kind = await _invite_session(request, invite)
     if user_id is None:
         state.login_limiter.fail(ip)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "That key isn't right. Check it and try again.")

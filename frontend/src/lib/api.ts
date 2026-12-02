@@ -48,6 +48,9 @@ export type Me = {
   photo: boolean;
   /** whether this server can email access keys */
   mail_enabled: boolean;
+  /** organisation role: owner | admin | member (null for a guest) */
+  role?: "owner" | "admin" | "member" | null;
+  department?: string;
 };
 
 export type HelpArticle = {

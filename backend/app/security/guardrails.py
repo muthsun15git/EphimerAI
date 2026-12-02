@@ -37,6 +37,7 @@ from app.security.approvals import (
     ApprovalStore,
     ApprovalView,
 )
+from app.policy.engine import Effect, Verdict
 from app.security.audit import AuditTrail
 from app.security.vault import Vault
 
@@ -210,6 +211,8 @@ class ActionContext:
     budget: SessionBudget
     emit: Emit
     enabled_scopes: set[str]
+    principal: Any = None  # app.policy.Principal; None means no organisation rules apply (tests, background jobs)
+    actions_per_hour: int | None = None  # this person's limit; the server-wide setting when unset
 
 
 # Runs an approved action with no conversation attached: (user_id, tool, arguments) -> result text.
@@ -226,6 +229,7 @@ class Guardrails:
         approval_ttl_seconds: float = 900,
         vault: Vault | None = None,
         trail: AuditTrail | None = None,
+        orgs: Any = None,
     ):
         self._sessionmaker = sessionmaker
         # Without a vault (tests) approvals are still stored, encrypted with a key that lives only for this process.
@@ -233,6 +237,7 @@ class Guardrails:
         self.gate = ApprovalGate(self.store, approval_timeout_seconds, approval_ttl_seconds)
         self.trail = trail or AuditTrail(sessionmaker, os.urandom(32))
         self.rate_limiter = RateLimiter()
+        self.orgs = orgs  # OrgService: organisation rules (who may use what, per-role limits)
         self.mutating_actions_per_hour = mutating_actions_per_hour
         self._policies: dict[str, ToolPolicy] = {}
         self.executor: ParkedExecutor | None = None  # set by the app: runs approved parked actions
@@ -264,15 +269,17 @@ class Guardrails:
             await self.audit(ctx, tool, Decision.DENIED, "skipped", params, str(exc))
             raise
 
+        verdict = await self._org_verdict(ctx.principal, policy)
+        if not verdict.allowed:
+            await self._deny(ctx, tool, params, verdict.reason)
+
         decision = Decision.AUTO
         approval_id: str | None = None
-        if policy.mutating:
+        limit = ctx.actions_per_hour if ctx.actions_per_hour is not None else self.mutating_actions_per_hour
+        if policy.mutating or verdict.effect is Effect.REQUIRE_APPROVAL:
             key = f"{ctx.user_id}:mutating"
-            if not self.rate_limiter.allow(key, self.mutating_actions_per_hour, 3600):
-                await self._deny(
-                    ctx, tool, params,
-                    f"Rate limit reached ({self.mutating_actions_per_hour} actions per hour).",
-                )
+            if not self.rate_limiter.allow(key, limit, 3600):
+                await self._deny(ctx, tool, params, f"Rate limit reached ({limit} actions per hour).")
             decision, params, view = await self.gate.request(
                 user_id=ctx.user_id,
                 session_id=ctx.session_id,
@@ -307,6 +314,12 @@ class Guardrails:
         if approval_id:
             await self.store.finish(approval_id, ok=True, result=str(result))
         return result
+
+    async def _org_verdict(self, principal: Any, policy: ToolPolicy) -> Verdict:
+        """The organisation's rule for this person and tool (everything is allowed when no organisation applies)."""
+        if principal is None or self.orgs is None:
+            return Verdict(Effect.ALLOW)
+        return await self.orgs.check(principal, policy.name, policy.scope)
 
     async def decide_parked(self, approval_id: str, user_id: str, approved: bool,
                             edited_params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -344,10 +357,21 @@ class Guardrails:
 
         policy = self._policies.get(row.tool)
         problem = None
-        if policy is None or self.executor is None:
+        limit = self.mutating_actions_per_hour
+        if policy is not None and self.orgs is not None:  # the rules may have changed since the action was proposed
+            who = await self.orgs.principal(user_id)
+            verdict = await self._org_verdict(who, policy)
+            limit = (await self.orgs.limits(who)).actions_per_hour
+            if await self.orgs.is_suspended(user_id):
+                problem = "Your access has been suspended."
+            elif not verdict.allowed:
+                problem = verdict.reason
+        if problem is not None:
+            pass
+        elif policy is None or self.executor is None:
             problem = f"'{row.tool}' can't be run right now."
-        elif not self.rate_limiter.allow(f"{user_id}:mutating", self.mutating_actions_per_hour, 3600):
-            problem = f"Rate limit reached ({self.mutating_actions_per_hour} actions per hour)."
+        elif not self.rate_limiter.allow(f"{user_id}:mutating", limit, 3600):
+            problem = f"Rate limit reached ({limit} actions per hour)."
         result: Any = None
         if problem is None:
             try:

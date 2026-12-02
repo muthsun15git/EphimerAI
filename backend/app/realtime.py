@@ -89,12 +89,17 @@ async def ws_session(websocket: WebSocket) -> None:
             await websocket.close(code=4401, reason="Not signed in")
             return
         user_id, guest = ident.user_id, True  # may only run the scripted account setup
+    elif await websocket.app.state.orgs.is_suspended(user_id):
+        await websocket.close(code=4403, reason="Access suspended")
+        return
     await websocket.accept()
 
     state = websocket.app.state
     hub: Hub = state.hub
     conn = Connection(websocket)
-    session = Session(state, user_id, conn, hub, guest=guest)
+    who = None if guest else await state.orgs.principal(user_id)
+    limits = None if guest else await state.orgs.limits(who)
+    session = Session(state, user_id, conn, hub, guest=guest, principal=who, limits=limits)
     hub.add(user_id, conn)
 
     env = await tool_env(state, user_id)

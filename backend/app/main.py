@@ -16,6 +16,7 @@ from app.agent.tools import builtin_registry
 from app.api import (
     account_routes,
     approval_routes,
+    org_routes,
     audit_routes,
     auth_routes,
     connection_routes,
@@ -36,6 +37,7 @@ from app.db import Database
 from app.router.modality_router import ModalityRouter
 from app.agent.parked import run_parked
 from app.security.accounts import AccountService
+from app.security.orgs import OrgService
 from app.security.audit import AuditTrail, FileSink, SyslogSink, WebhookSink
 from app.security.auth import SessionSigner
 from app.security.guardrails import Guardrails
@@ -77,6 +79,8 @@ async def lifespan(app: FastAPI):
     app.state.signer = SessionSigner(settings)
     app.state.mailer = Mailer(settings)
     app.state.accounts = AccountService(settings, db.sessionmaker)
+    app.state.orgs = OrgService(settings, db.sessionmaker)
+    await app.state.orgs.backfill()
     app.state.login_limiter = FailureLimiter(max_failures=8, window_s=600)  # wrong keys per client
     app.state.mail_limiter = HitLimiter(limit=5, window_s=3600)  # emails sent per client / account per hour
     app.state.photo_limiter = HitLimiter(limit=15, window_s=3600)
@@ -94,6 +98,7 @@ async def lifespan(app: FastAPI):
         approval_ttl_seconds=settings.approval_ttl_seconds,
         vault=app.state.vault,
         trail=trail,
+        orgs=app.state.orgs,
     )
     app.state.router = ModalityRouter(settings, app.state.vault, db.sessionmaker)
     app.state.tools = builtin_registry()
@@ -167,6 +172,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_routes.connectors_router)
     app.include_router(settings_routes.router)
     app.include_router(approval_routes.router)
+    app.include_router(org_routes.router)
     app.include_router(audit_routes.router)
     app.include_router(connection_routes.router)
     app.include_router(document_routes.router)

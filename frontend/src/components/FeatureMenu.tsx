@@ -23,6 +23,8 @@ type Tile = {
   action: Action;
   /** works with no setup at all (the camera itself needs no AI key; only asking about what it sees does) */
   alwaysReady?: boolean;
+  /** only shown to organisation owners and administrators */
+  admin?: boolean;
 };
 
 const TILES: Tile[] = [
@@ -38,6 +40,7 @@ const TILES: Tile[] = [
   { id: "video", label: "Make video", hint: "Generate a clip", icon: "film", article: "video", action: { kind: "compose", text: "Make a 5 second video of waves on a beach" } },
   { id: "approvals", label: "Approvals", hint: "Waiting for your OK", icon: "inbox", action: { kind: "route", href: "/approvals/" } },
   { id: "activity", label: "Activity", hint: "What I've done", icon: "list", action: { kind: "route", href: "/activity/" } },
+  { id: "team", label: "Team", hint: "People, invites, limits", icon: "users", action: { kind: "route", href: "/team/" }, admin: true },
   { id: "recordings", label: "Recordings", hint: "Your saved clips", icon: "play", action: { kind: "route", href: "/recordings/" } },
   { id: "connections", label: "Connect", hint: "Drive, databases, ERP", icon: "plug", action: { kind: "route", href: "/connections/" } },
   { id: "account", label: "My account", hint: "Photo, email, key", icon: "user", action: { kind: "route", href: "/settings/#account" } },
@@ -59,10 +62,12 @@ export type MenuHandlers = {
 export default function FeatureMenu({
   name,
   hasTextProvider,
+  isAdmin = false,
   handlers,
   onClose,
 }: {
   name: string;
+  isAdmin?: boolean;
   /** false until an AI provider key is configured: then adding one is the very first step */
   hasTextProvider: boolean;
   handlers: MenuHandlers;
@@ -199,7 +204,7 @@ export default function FeatureMenu({
         )}
 
         <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-5">
-          {TILES.map((t) => {
+          {TILES.filter((t) => !t.admin || isAdmin).map((t) => {
             const setup = statusOf(t) === "setup";
             if (t.action.kind === "route") {
               return (
