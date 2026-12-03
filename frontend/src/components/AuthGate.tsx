@@ -3,6 +3,7 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { ApiError, api, BACKEND_URL, type Me } from "@/lib/api";
 import { getAudioEngine } from "@/lib/audio";
+import LoginIntro from "./LoginIntro";
 
 type State = { status: "loading" } | { status: "signed-out"; error?: string } | { status: "signed-in"; me: Me };
 
@@ -106,7 +107,7 @@ export default function AuthGate({ children }: { children: (me: Me) => ReactNode
   if (state.status === "signed-in") return <>{children(state.me)}</>;
 
   return (
-    <main className="flex min-h-[calc(100dvh-env(safe-area-inset-top))] items-center justify-center p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+    <main className="flex min-h-[calc(100dvh-env(safe-area-inset-top))] flex-col items-center justify-center gap-10 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] lg:flex-row-reverse lg:gap-16">
       <form
         onSubmit={mode === "login" ? submit : recover}
         className="w-full max-w-sm space-y-4 rounded-2xl border border-line bg-charcoal p-6 shadow-2xl"
@@ -212,6 +213,7 @@ export default function AuthGate({ children }: { children: (me: Me) => ReactNode
           </>
         )}
       </form>
+      <LoginIntro />
     </main>
   );
 }
