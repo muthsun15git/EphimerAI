@@ -21,6 +21,11 @@ const STRENGTHS = [
   { title: "Built for teams", text: "Roles, spending limits and rules for handling sensitive information." },
 ];
 
+const REPO_URL = "https://github.com/muthsun15git/EphimerAI";
+const INSTALL = `git clone ${REPO_URL}.git
+cd EphimerAI
+./setup.sh`;
+
 const headingCls = "font-mono text-xs tracking-widest text-cyan uppercase";
 
 export default function LoginIntro() {
@@ -69,6 +74,22 @@ export default function LoginIntro() {
             </div>
           ))}
         </dl>
+      </div>
+
+      <div className="space-y-3">
+        <h3 className={headingCls}>Run it yourself</h3>
+        <p className="text-sm leading-relaxed text-muted">
+          You can download it from GitHub and install it on your own computer or server. You need Docker (recommended), or Python 3.12+
+          with Node.js 20+.
+        </p>
+        <pre className="whitespace-pre-wrap break-all rounded-lg border border-line bg-charcoal p-3 font-mono text-xs leading-relaxed">{INSTALL}</pre>
+        <p className="text-xs leading-relaxed text-muted">
+          On Windows, run <code className="font-mono">setup.bat</code> instead of the last line. A new installation starts empty: you add
+          your own AI provider keys or local models.{" "}
+          <a href={REPO_URL} target="_blank" rel="noreferrer" className="text-cyan underline">
+            Full instructions on GitHub
+          </a>
+        </p>
       </div>
     </section>
   );
