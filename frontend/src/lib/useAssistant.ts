@@ -278,7 +278,7 @@ export function useAssistant() {
       setConnection(status);
       if (status === "open") {
         const p = loadPrefs();
-        client.send({ type: "settings", tts: p.tts, voice: p.voice || undefined, language: p.language || undefined });
+        client.send({ type: "settings", tts: p.tts, voice: p.voice || undefined, language: p.language || undefined, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
         try {
           const saved = localStorage.getItem(ROLE_KEY); // the person's last choice of role comes back with them
           if (saved && saved !== "general") client.send({ type: "skill", skill: saved });

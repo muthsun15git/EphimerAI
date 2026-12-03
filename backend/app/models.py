@@ -234,3 +234,21 @@ class InvoiceCheck(Base):
     total: Mapped[str] = mapped_column(String(32))
     verdict: Mapped[str] = mapped_column(String(24))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class ScheduledJob(Base):
+    """An action the person approved to run later (a social post). Arguments are encrypted and pinned by a hash."""
+
+    __tablename__ = "scheduled_jobs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    tool: Mapped[str] = mapped_column(String(96))
+    args_enc: Mapped[str] = mapped_column(Text)
+    args_hash: Mapped[str] = mapped_column(String(64))
+    run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # scheduled | running | done | failed | missed | cancelled
+    status: Mapped[str] = mapped_column(String(16), default="scheduled", index=True)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

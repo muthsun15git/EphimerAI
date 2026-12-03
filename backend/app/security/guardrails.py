@@ -78,6 +78,8 @@ class ToolPolicy:
     mutating: bool = False
     # Human-readable verb for approval cards, e.g. "Send email".
     label: str = ""
+    # Other tools whose rules also apply: whoever may not use those may not use this either (e.g. scheduling a post).
+    also_requires: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------- budgets
@@ -284,6 +286,14 @@ class Guardrails:
                 verdict = by_role
         if not verdict.allowed:
             await self._deny(ctx, tool, params, verdict.reason)
+
+        for name in policy.also_requires:
+            other = self._policies.get(name) or ToolPolicy(name, scope=policy.scope)
+            needed = await self._org_verdict(ctx.principal, other)
+            if ctx.skill is not None and not ctx.skill.check(other.name, other.scope).allowed:
+                needed = ctx.skill.check(other.name, other.scope)
+            if not needed.allowed:
+                await self._deny(ctx, tool, params, needed.reason)
 
         decision = Decision.AUTO
         approval_id: str | None = None

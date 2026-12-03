@@ -64,6 +64,8 @@ class ToolContext:
     charge: Any = None  # (tokens, cost_usd): a tool's own model calls count against the budget
     finance_config: dict[str, Any] | None = None  # the organisation's tolerances and order source
     finance_records: Any = None
+    scheduler: Any = None
+    timezone: str = "UTC"  # the person's IANA time zone, from their device
     local_only: bool = False  # restricted data is involved: nothing may be sent to an outside model
 
 
@@ -79,6 +81,8 @@ class Tool:
     summarize: Callable[[dict[str, Any]], str] = lambda _args: ""
     # Whether the tool can run for this user right now (provider configured / account connected).
     available: Callable[[ToolEnv], bool] = field(default=lambda _env: True)
+    # Rewrites the arguments before approval and execution (e.g. resolving "in an hour"); raises ValueError to refuse.
+    prepare: Callable[[dict[str, Any], "ToolContext"], dict[str, Any]] | None = None
 
 
 class ToolRegistry:
@@ -331,8 +335,9 @@ def builtin_registry() -> ToolRegistry:
     from app.apis.tools import api_tools
     from app.dbs.tools import database_tools
     from app.finance.tools import finance_tools
+    from app.schedule.tools import schedule_tools
 
-    for tool in [*cloud_tools(), *database_tools(), *api_tools(), *finance_tools()]:
+    for tool in [*cloud_tools(), *database_tools(), *api_tools(), *finance_tools(), *schedule_tools()]:
         registry.register(tool)
     registry.register(SEARCH_DOCUMENTS_TOOL)
     registry.register(READ_DOCUMENT_TOOL)

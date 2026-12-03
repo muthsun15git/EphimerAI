@@ -16,6 +16,7 @@ import time
 import uuid
 from collections import deque
 from typing import TYPE_CHECKING, Any
+from zoneinfo import available_timezones
 
 from app.agent.prompts import build_system_prompt
 from app.agent.roles import RolesMixin
@@ -81,6 +82,7 @@ class Session(RolesMixin, SovereignMixin):
         self.tts_enabled = True
         self.voice: str | None = None
         self.language: str | None = None
+        self.timezone = "UTC"
 
         # camera
         self.frame: ImagePart | None = None
@@ -109,6 +111,8 @@ class Session(RolesMixin, SovereignMixin):
             self.tts_enabled = bool(msg.get("tts", self.tts_enabled))
             self.voice = msg.get("voice") or self.voice
             self.language = msg.get("language") or self.language
+            if isinstance(zone := msg.get("timezone"), str) and zone in available_timezones():
+                self.timezone = zone
         elif kind == "text":
             text = str(msg.get("text", "")).strip()
             if text:
@@ -457,7 +461,7 @@ class Session(RolesMixin, SovereignMixin):
             docs=getattr(self.state, "docs", None), cloud=getattr(self.state, "cloud", None), dbs=getattr(self.state, "dbs", None), apis=getattr(self.state, "apis", None),
             scratch=self.scratch, llm_for=self.llm_for, charge=self.budget.charge,
             finance_config=(await self.state.orgs.policy(self.principal.org_id)).finance if self.principal else None,
-            finance_records=getattr(self.state, "invoices", None),
+            finance_records=getattr(self.state, "invoices", None), scheduler=getattr(self.state, "scheduler", None), timezone=self.timezone,
         )
         results: list[ToolResult] = []
         for call in calls:
@@ -472,10 +476,19 @@ class Session(RolesMixin, SovereignMixin):
                 results.append(ToolResult(call.id, call.name, f"Invalid arguments: {error}", is_error=True))
                 await self._tool_status(turn_id, call, "error", error)
                 continue
+            arguments = call.arguments
+            if tool.prepare is not None:
+                try:
+                    arguments = tool.prepare(arguments, tctx)
+                    summary = tool.summarize(arguments)
+                except (ValueError, OverflowError) as exc:
+                    results.append(ToolResult(call.id, call.name, f"Invalid arguments: {exc}", is_error=True))
+                    await self._tool_status(turn_id, call, "error", str(exc))
+                    continue
             try:
                 tctx.local_only = await self.level_for_call(tool.policy.scope) == RESTRICTED  # this call must stay on this server
                 output = await guardrails.run_tool(
-                    actx, call.name, call.arguments, lambda params, t=tool: t.handler(params, tctx), summary=summary
+                    actx, call.name, arguments, lambda params, t=tool: t.handler(params, tctx), summary=summary
                 )
                 await self.note_result(call.name, tool.policy.scope)
                 results.append(ToolResult(call.id, call.name, str(output)))
