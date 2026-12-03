@@ -41,6 +41,7 @@ const TILES: Tile[] = [
   { id: "approvals", label: "Approvals", hint: "Waiting for your OK", icon: "inbox", action: { kind: "route", href: "/approvals/" } },
   { id: "activity", label: "Activity", hint: "What I've done", icon: "list", action: { kind: "route", href: "/activity/" } },
   { id: "team", label: "Team", hint: "People, invites, limits", icon: "users", action: { kind: "route", href: "/team/" }, admin: true },
+  { id: "scheduled", label: "Scheduled", hint: "Posts waiting to go out", icon: "list", action: { kind: "route", href: "/scheduled/" } },
   { id: "recordings", label: "Recordings", hint: "Your saved clips", icon: "play", action: { kind: "route", href: "/recordings/" } },
   { id: "connections", label: "Connect", hint: "Drive, databases, ERP", icon: "plug", action: { kind: "route", href: "/connections/" } },
   { id: "account", label: "My account", hint: "Photo, email, key", icon: "user", action: { kind: "route", href: "/settings/#account" } },

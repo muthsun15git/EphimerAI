@@ -16,6 +16,7 @@ from app.agent.tools import builtin_registry
 from app.api import (
     account_routes,
     api_routes,
+    schedule_routes,
     approval_routes,
     skill_routes,
     org_routes,
@@ -43,6 +44,8 @@ from app.security.accounts import AccountService
 from app.security.orgs import OrgService
 from app.skills import SkillRegistry
 from app.finance.records import InvoiceRecords
+from app.schedule.service import Scheduler
+from app.schedule.wiring import wire as wire_scheduler
 from app.sovereignty.service import SovereigntyService
 from app.security.audit import AuditTrail, FileSink, SyslogSink, WebhookSink
 from app.security.auth import SessionSigner
@@ -51,6 +54,16 @@ from app.security.ratelimit import FailureLimiter, HitLimiter
 from app.security.vault import Vault
 
 log = logging.getLogger("assistant")
+
+
+async def _run_schedule(scheduler: Scheduler) -> None:
+    """Publish scheduled posts when their time comes."""
+    while True:
+        try:
+            await scheduler.run_due()
+        except Exception:
+            log.warning("Scheduler pass failed", exc_info=True)
+        await asyncio.sleep(20)
 
 
 async def _sweep_approvals(guardrails: Guardrails) -> None:
@@ -88,6 +101,7 @@ async def lifespan(app: FastAPI):
     app.state.orgs = OrgService(settings, db.sessionmaker)
     app.state.sovereignty = SovereigntyService(app.state.vault, db.sessionmaker)
     app.state.invoices = InvoiceRecords(db.sessionmaker, app.state.orgs)
+    app.state.scheduler = Scheduler(db.sessionmaker, app.state.vault)
     await app.state.orgs.backfill()
     app.state.login_limiter = FailureLimiter(max_failures=8, window_s=600)  # wrong keys per client
     app.state.mail_limiter = HitLimiter(limit=5, window_s=3600)  # emails sent per client / account per hour
@@ -134,6 +148,9 @@ async def lifespan(app: FastAPI):
     app.state.connectors = ConnectorManager(settings.connectors_dir, app.state.vault, db.sessionmaker, app.state.oauth)
     await guardrails.startup()  # seal older audit entries; park approvals left by the previous run
     sweeper = asyncio.create_task(_sweep_approvals(guardrails))
+    wire_scheduler(app.state.scheduler, app.state)
+    await app.state.scheduler.recover()  # a post cut off by a restart is reported, never sent again
+    poster = asyncio.create_task(_run_schedule(app.state.scheduler))
     await app.state.docs.start()
     await app.state.cloud.start()
     if settings.connectors_enabled:
@@ -143,7 +160,8 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         sweeper.cancel()
-        await asyncio.gather(sweeper, return_exceptions=True)
+        poster.cancel()
+        await asyncio.gather(sweeper, poster, return_exceptions=True)
         await trail.aclose()
         await app.state.cloud.aclose()
         await app.state.dbs.aclose()
@@ -188,6 +206,7 @@ def create_app() -> FastAPI:
     app.include_router(approval_routes.router)
     app.include_router(org_routes.router)
     app.include_router(api_routes.router)
+    app.include_router(schedule_routes.router)
     app.include_router(skill_routes.router)
     app.include_router(audit_routes.router)
     app.include_router(connection_routes.router)
