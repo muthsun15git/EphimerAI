@@ -107,6 +107,18 @@ class Settings(BaseSettings):
     default_video_provider: str = "kie"
 
     # ---- OAuth apps (fallbacks) ----
+    # ---- single sign-on (OpenID Connect). A provider is offered once its client id and secret are set. ----
+    oidc_google_client_id: str = ""
+    oidc_google_client_secret: str = ""
+    oidc_microsoft_client_id: str = ""
+    oidc_microsoft_client_secret: str = ""
+    oidc_microsoft_tenant_id: str = ""  # your directory (tenant) id; "common" is not accepted
+    # Email domains (comma separated) whose people may get an account just by signing in. Empty: sign-in only works for
+    # people who already have an account.
+    oidc_allowed_domains: str = ""
+    # Optional: "group-id:Department,..." sets the department of a new account from the provider's `groups` claim.
+    oidc_group_departments: str = ""
+
     google_client_id: str = ""
     google_client_secret: str = ""
     linkedin_client_id: str = ""

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from "react";
-import AuthGate from "@/components/AuthGate";
+import AuthGate, { signInError } from "@/components/AuthGate";
 import { ApiError, BACKEND_URL, type Me, api } from "@/lib/api";
 import { AUTO_CAMERA_KEY } from "@/lib/prefs";
 
@@ -763,6 +763,61 @@ function AccountCard() {
   );
 }
 
+type Linked = { id: string; label: string; email: string | null };
+
+/** Link or remove "Sign in with Google / Microsoft" for the signed-in person. */
+function SignInCard() {
+  const [rows, setRows] = useState<Linked[]>([]);
+  const [message, setMessage] = useState<{ ok: boolean; text: string }>();
+  const load = useCallback(() => {
+    api<{ providers: Linked[] }>("/api/auth/oidc/mine")
+      .then((r) => setRows(r.providers))
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    load();
+    const url = new URL(window.location.href);
+    const failed = url.searchParams.get("signin_error");
+    const linked = url.searchParams.get("linked_signin");
+    if (failed) setMessage({ ok: false, text: signInError(failed) });
+    if (linked) setMessage({ ok: true, text: "Linked. You can now sign in with it." });
+  }, [load]);
+
+  const remove = async (id: string) => {
+    setMessage(undefined);
+    try {
+      await api(`/api/auth/oidc/${id}`, { method: "DELETE" });
+      setMessage({ ok: true, text: "Removed." });
+    } catch (e) {
+      setMessage({ ok: false, text: e instanceof ApiError ? e.message : "Couldn't remove it." });
+    }
+    load();
+  };
+
+  if (!rows.length) return null;
+  return (
+    <Card>
+      <h3 className="font-semibold">Other ways to sign in</h3>
+      {rows.map((p) => (
+        <div key={p.id} className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-medium">{p.label}</span>
+          {p.email ? <Badge tone="ok">Linked as {p.email}</Badge> : <Badge tone="muted">Not linked</Badge>}
+          <span className="ml-auto">
+            {p.email ? (
+              <Button onClick={() => void remove(p.id)}>Remove</Button>
+            ) : (
+              <a href={`${BACKEND_URL}/api/auth/oidc/${p.id}/start?link=true`} className="rounded-lg border border-cyan px-3 py-1.5 text-sm text-cyan">
+                Link {p.label}
+              </a>
+            )}
+          </span>
+        </div>
+      ))}
+      {message && <p className={`text-sm ${message.ok ? "text-ok" : "text-danger"}`}>{message.text}</p>}
+    </Card>
+  );
+}
+
 function SettingsPage() {
   const [providers, setProviders] = useState<ProvidersResponse>();
   const [accounts, setAccounts] = useState<Account[]>();
@@ -813,6 +868,7 @@ function SettingsPage() {
 
       <Section id="account" title="My account" description="Your profile, photo and access key.">
         <AccountCard />
+        <SignInCard />
       </Section>
 
       <Section id="providers" title="AI providers" description="Paste API keys here; they're encrypted on your server. Keys in .env work too, but keys saved here take priority.">

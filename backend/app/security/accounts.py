@@ -117,6 +117,8 @@ class AccountService:
             if acct is None:
                 return None
             acct.last_login_at = datetime.now(UTC)
+            if acct.key_emailed:  # they hold a key that was only sent to this address
+                acct.email_verified = True
             await db.commit()
             return acct.user_id
 
@@ -151,7 +153,14 @@ class AccountService:
             await db.commit()
         self._photo(user_id).unlink(missing_ok=True)
 
-    async def set_key(self, user_id: str, key: str) -> None:
+    async def mark_key_emailed(self, user_id: str) -> None:
+        async with self._sm() as db:
+            acct = await db.get(Account, user_id)
+            if acct is not None:
+                acct.key_emailed = True
+                await db.commit()
+
+    async def set_key(self, user_id: str, key: str, *, emailed: bool = False) -> None:
         """Replace the account's key. Callers email the new key FIRST and only then call this, so a mail failure
         can never leave someone locked out with a key nobody received."""
         async with self._sm() as db:
@@ -159,6 +168,7 @@ class AccountService:
             if acct is None:
                 raise AccountError("no_account", "No account found.")
             acct.key_hash, acct.key_rotated_at = self.hash_key(key), datetime.now(UTC)
+            acct.key_emailed = emailed
             await db.commit()
 
     async def find_by_email(self, email: str) -> tuple[str, str, str] | None:

@@ -17,6 +17,7 @@ from app.api import (
     account_routes,
     api_routes,
     schedule_routes,
+    sso_routes,
     approval_routes,
     skill_routes,
     org_routes,
@@ -44,6 +45,8 @@ from app.security.accounts import AccountService
 from app.security.orgs import OrgService
 from app.skills import SkillRegistry
 from app.finance.records import InvoiceRecords
+from app.sso.accounts import SsoAccounts
+from app.sso.oidc import OidcClient
 from app.schedule.service import Scheduler
 from app.schedule.wiring import wire as wire_scheduler
 from app.sovereignty.service import SovereigntyService
@@ -101,11 +104,14 @@ async def lifespan(app: FastAPI):
     app.state.orgs = OrgService(settings, db.sessionmaker)
     app.state.sovereignty = SovereigntyService(app.state.vault, db.sessionmaker)
     app.state.invoices = InvoiceRecords(db.sessionmaker, app.state.orgs)
+    app.state.oidc = OidcClient(settings)
+    app.state.sso = SsoAccounts(settings, db.sessionmaker, app.state.accounts, app.state.orgs)
     app.state.scheduler = Scheduler(db.sessionmaker, app.state.vault)
     await app.state.orgs.backfill()
     app.state.login_limiter = FailureLimiter(max_failures=8, window_s=600)  # wrong keys per client
     app.state.mail_limiter = HitLimiter(limit=5, window_s=3600)  # emails sent per client / account per hour
     app.state.photo_limiter = HitLimiter(limit=15, window_s=3600)
+    app.state.sso_limiter = HitLimiter(limit=30, window_s=600)  # sign-ins started per client
     file_sink = FileSink(settings.data_dir / "audit")
     extra_sinks: list = []
     if settings.audit_webhook_url:
@@ -207,6 +213,7 @@ def create_app() -> FastAPI:
     app.include_router(org_routes.router)
     app.include_router(api_routes.router)
     app.include_router(schedule_routes.router)
+    app.include_router(sso_routes.router)
     app.include_router(skill_routes.router)
     app.include_router(audit_routes.router)
     app.include_router(connection_routes.router)

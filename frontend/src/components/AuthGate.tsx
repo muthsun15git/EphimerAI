@@ -1,7 +1,7 @@
 "use client";
 
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
-import { ApiError, api, type Me } from "@/lib/api";
+import { ApiError, api, BACKEND_URL, type Me } from "@/lib/api";
 import { getAudioEngine } from "@/lib/audio";
 
 type State = { status: "loading" } | { status: "signed-out"; error?: string } | { status: "signed-in"; me: Me };
@@ -10,6 +10,21 @@ type State = { status: "loading" } | { status: "signed-out"; error?: string } | 
 export const REGISTERED_NOTICE = "claw.registeredNotice";
 
 type Notice = { emailHint: string; emailed: boolean };
+type Provider = { id: string; label: string };
+
+/** Fixed wording for the codes the server sends back after "Sign in with …" (never text from the provider). */
+export const SIGN_IN_ERRORS: Record<string, string> = {
+  not_invited: "There's no account for that sign-in. Ask your administrator for an invite code, then create your account.",
+  link_required: "An account with that email already exists. Sign in with your access key, then link this sign-in under Settings.",
+  email_unverified: "That provider didn't confirm your email address, so it can't be used.",
+  suspended: "Your access has been suspended. Please contact your administrator.",
+  expired: "That sign-in took too long or was started in another window. Please try again.",
+  cancelled: "Sign-in was cancelled.",
+  too_many: "Too many attempts. Please wait a few minutes.",
+  provider_unreachable: "Couldn't reach the sign-in provider. Please try again.",
+  linked_elsewhere: "That sign-in already belongs to another account here.",
+};
+export const signInError = (code: string) => SIGN_IN_ERRORS[code] ?? "Sign-in with that provider didn't work. Please try again.";
 
 function readNotice(): Notice | undefined {
   try {
@@ -31,15 +46,25 @@ export default function AuthGate({ children }: { children: (me: Me) => ReactNode
   const [email, setEmail] = useState("");
   const [recovered, setRecovered] = useState(false);
   const [notice, setNotice] = useState<Notice>();
+  const [providers, setProviders] = useState<Provider[]>([]);
 
   useEffect(() => {
     setNotice(readNotice());
+    api<{ providers: Provider[] }>("/api/auth/oidc")
+      .then((r) => setProviders(r.providers))
+      .catch(() => undefined);
+    const url = new URL(window.location.href);
+    const failed = url.searchParams.get("signin_error");
+    if (failed && url.pathname === "/") {
+      url.searchParams.delete("signin_error");
+      window.history.replaceState(null, "", url);
+    }
     api<Me>("/api/auth/me")
       .then((me) => setState({ status: "signed-in", me }))
       .catch((err) =>
         setState({
           status: "signed-out",
-          error: err instanceof ApiError && (err.status === 401 || err.status === 403) ? undefined : "Cannot reach the backend.",
+          error: failed ? signInError(failed) : err instanceof ApiError && (err.status === 401 || err.status === 403) ? undefined : "Cannot reach the backend.",
         }),
       );
   }, []);
@@ -101,6 +126,21 @@ export default function AuthGate({ children }: { children: (me: Me) => ReactNode
                   ? `Your account is ready. We emailed your personal access key to ${notice.emailHint}. Enter it below to sign in.`
                   : "Your account is ready. Enter your personal access key below to sign in."}
               </p>
+            )}
+            {providers.length > 0 && (
+              <div className="space-y-2">
+                {providers.map((p) => (
+                  // a full page navigation: the server redirects to the provider
+                  <a
+                    key={p.id}
+                    href={`${BACKEND_URL}/api/auth/oidc/${p.id}/start`}
+                    className="block w-full rounded-lg border border-line bg-obsidian px-3 py-2 text-center font-medium hover:border-cyan"
+                  >
+                    Sign in with {p.label}
+                  </a>
+                ))}
+                <p className="text-center text-[11px] tracking-widest text-muted uppercase">or</p>
+              </div>
             )}
             <label className="block space-y-2">
               <span className="text-sm text-muted">Access key</span>

@@ -175,7 +175,7 @@ async def recover(body: RecoverIn, request: Request) -> dict[str, bool]:
         key = generate_key()
         try:  # email first, then switch: a mail failure must not strand the person without a working key
             await state.mailer.send(email, *key_email(name, key, state.settings.public_url, reason="recover"))
-            await state.accounts.set_key(user_id, key)
+            await state.accounts.set_key(user_id, key, emailed=True)
         except MailError as exc:
             log.warning("Recovery email failed: %s", exc)
     return {"ok": True}
