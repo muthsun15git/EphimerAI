@@ -36,7 +36,7 @@ export type FeedItem =
   | { kind: "video_job"; id: string; status: string; prompt?: string; error?: string }
   | { kind: "help"; id: string; topic: string; articles: HelpArticle[] }
   | { kind: "citations"; id: string; query: string; sources: CitationSource[] }
-  | { kind: "table"; id: string; title: string; sql: string; columns: string[]; rows: (string | number | boolean | null)[][]; truncated: boolean }
+  | { kind: "table"; id: string; title: string; sql: string; columns: string[]; rows: (string | number | boolean | null)[][]; truncated: boolean; note?: string; warn?: boolean; findings?: string[] }
   | { kind: "notice"; id: string; text: string }
   | { kind: "error"; id: string; message: string };
 
@@ -239,7 +239,8 @@ export function useAssistant() {
           break;
         case "table":
           upsert({
-            kind: "table", id: nextId("table"), title: String(e.title ?? ""), sql: String(e.sql ?? ""),
+            kind: "table", id: nextId("table"), note: e.note ? String(e.note) : undefined, warn: !!e.warn, findings: (e.findings as string[]) ?? undefined,
+            title: String(e.title ?? ""), sql: String(e.sql ?? ""),
             columns: (e.columns as string[]) ?? [], rows: (e.rows as (string | number | boolean | null)[][]) ?? [], truncated: !!e.truncated,
           });
           break;

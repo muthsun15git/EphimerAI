@@ -83,6 +83,7 @@ class Policy:
     sources: dict[str, str] = field(default_factory=dict)
     floor: str = "public"
     masking: dict[str, Any] = field(default_factory=dict)
+    finance: dict[str, Any] = field(default_factory=dict)  # three-way match tolerances and where orders are read from
 
 
 def _parse_sovereignty(raw: Any, policy: "Policy") -> None:
@@ -123,6 +124,37 @@ def _parse_sovereignty(raw: Any, policy: "Policy") -> None:
                       "patterns": patterns}
 
 
+def _parse_finance(raw: Any, policy: "Policy") -> None:
+    from app.dbs.validate import SqlRejected, check_read
+
+    if not isinstance(raw, dict) or set(raw) - {"tolerances", "source"}:
+        raise PolicyError("finance may contain only tolerances and source")
+    tolerances = raw.get("tolerances") or {}
+    if not isinstance(tolerances, dict) or set(tolerances) - {"price_pct", "qty_pct", "amount_abs"} or any(
+            isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for v in tolerances.values()):
+        raise PolicyError("finance.tolerances may contain price_pct, qty_pct, amount_abs as numbers of zero or more")
+    if any(tolerances.get(k, 0) > 25 for k in ("price_pct", "qty_pct")):
+        raise PolicyError("finance.tolerances: percentages above 25 would approve almost anything")
+    source = raw.get("source")
+    if source is not None:
+        if not isinstance(source, dict) or set(source) - {"connection", "po_sql", "grn_sql"}:
+            raise PolicyError("finance.source may contain only connection, po_sql, grn_sql")
+        if not isinstance(source.get("connection", ""), str):
+            raise PolicyError("finance.source.connection must be a connection name")
+        for key in ("po_sql", "grn_sql"):
+            sql = source.get(key)
+            if not isinstance(sql, str) or "{po_number}" not in sql or len(sql) > 4000:
+                raise PolicyError(f"finance.source.{key} must be a query containing {{po_number}}")
+            if "'{po_number}'" in sql or '"{po_number}"' in sql:
+                raise PolicyError(f"finance.source.{key}: write {{po_number}} without quotes; they are added for you")
+            try:
+                check_read(sql.replace("{po_number}", "'X'"), None)
+            except SqlRejected as exc:
+                raise PolicyError(f"finance.source.{key}: {exc}") from None
+    if tolerances or source:
+        policy.finance = {"tolerances": tolerances, **({"source": source} if source else {})}
+
+
 def _budget(raw: Any, where: str) -> dict[str, float]:
     if not isinstance(raw, dict):
         raise PolicyError(f"{where} must be an object")
@@ -152,7 +184,7 @@ def parse_policy(raw: Any) -> Policy:
         return Policy()
     if not isinstance(raw, dict):
         raise PolicyError("The policy must be an object")
-    if extra := set(raw) - {"budgets", "tools", "skills", "sovereignty"}:
+    if extra := set(raw) - {"budgets", "tools", "skills", "sovereignty", "finance"}:
         raise PolicyError(f"Unknown section: {', '.join(sorted(extra))}")
     policy = Policy()
     budgets = raw.get("budgets") or {}
@@ -183,6 +215,7 @@ def parse_policy(raw: Any) -> Policy:
             "departments": [d.casefold() for d in _names(rule.get("departments"), f"{where}.departments")],
         }
     _parse_sovereignty(raw.get("sovereignty") or {}, policy)
+    _parse_finance(raw.get("finance") or {}, policy)
     rules = raw.get("tools") or []
     if not isinstance(rules, list) or len(rules) > MAX_RULES:
         raise PolicyError(f"tools must be a list of at most {MAX_RULES} rules")
@@ -206,7 +239,8 @@ def parse_policy(raw: Any) -> Policy:
 
 def dump_policy(policy: Policy) -> dict[str, Any]:
     return {"budgets": {"roles": policy.budgets_roles, "departments": policy.budgets_departments}, "tools": policy.tools, "skills": policy.skills,
-            "sovereignty": {"sources": policy.sources, "floor": policy.floor, "masking": policy.masking}}
+            "sovereignty": {"sources": policy.sources, "floor": policy.floor, "masking": policy.masking},
+            "finance": policy.finance}
 
 
 def _applies(rule: dict[str, Any], who: Principal, tool: str, scope: str) -> bool:

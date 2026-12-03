@@ -219,3 +219,18 @@ class Invite(Base):
     created_by: Mapped[str] = mapped_column(String(36))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class InvoiceCheck(Base):
+    """One three-way match, kept (supplier, number, total, verdict only) to catch duplicate invoices."""
+
+    __tablename__ = "invoice_checks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(36), index=True)
+    user_id: Mapped[str] = mapped_column(String(36))
+    vendor_key: Mapped[str] = mapped_column(String(200), index=True)
+    number_key: Mapped[str] = mapped_column(String(80), index=True)
+    total: Mapped[str] = mapped_column(String(32))
+    verdict: Mapped[str] = mapped_column(String(24))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

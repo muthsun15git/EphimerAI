@@ -18,6 +18,8 @@ KIND = "connection"
 _CATEGORY_SCOPES = {"documents": ("documents", "cloud"), "databases": ("database", "database_write"), "erp": ("erp",), "apis": ("api", "api_write")}
 SCOPE_OF = {s: cat for cat, scopes in _CATEGORY_SCOPES.items() for s in scopes}
 CATEGORY_OF_TYPE = {t.id: t.category for t in TYPES}
+# Tools that read from more than one kind of source: as sensitive as the most sensitive of them.
+COMPOSITE_SCOPES = {"finance": ("database", "documents")}
 
 
 class SovereigntyService:
@@ -36,6 +38,11 @@ class SovereigntyService:
         return out
 
     async def source_level(self, user_id: str, scope: str, policy: Any) -> str:
+        if scope in COMPOSITE_SCOPES:
+            level = parse_level(policy.sources.get(scope), INTERNAL) if scope in policy.sources else INTERNAL
+            for part in COMPOSITE_SCOPES[scope]:
+                level = higher(level, await self.source_level(user_id, part, policy))
+            return level
         level = parse_level(policy.sources.get(scope), INTERNAL) if scope in policy.sources else INTERNAL
         cat = SCOPE_OF.get(scope)
         if cat:

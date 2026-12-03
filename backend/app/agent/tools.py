@@ -59,6 +59,11 @@ class ToolContext:
     cloud: Any = None  # CloudService
     dbs: Any = None  # DatabaseService
     apis: Any = None  # ApiService
+    scratch: dict[str, Any] = field(default_factory=dict)  # kept for this conversation (e.g. invoices that were read)
+    llm_for: Any = None  # (modality) -> chat adapter honouring the conversation's sensitivity and masking
+    charge: Any = None  # (tokens, cost_usd): a tool's own model calls count against the budget
+    finance_config: dict[str, Any] | None = None  # the organisation's tolerances and order source
+    finance_records: Any = None
     local_only: bool = False  # restricted data is involved: nothing may be sent to an outside model
 
 
@@ -325,8 +330,9 @@ def builtin_registry() -> ToolRegistry:
     from app.cloud.tools import cloud_tools
     from app.apis.tools import api_tools
     from app.dbs.tools import database_tools
+    from app.finance.tools import finance_tools
 
-    for tool in [*cloud_tools(), *database_tools(), *api_tools()]:
+    for tool in [*cloud_tools(), *database_tools(), *api_tools(), *finance_tools()]:
         registry.register(tool)
     registry.register(SEARCH_DOCUMENTS_TOOL)
     registry.register(READ_DOCUMENT_TOOL)

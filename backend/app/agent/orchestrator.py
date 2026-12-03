@@ -74,6 +74,7 @@ class Session(RolesMixin, SovereignMixin):
         self.budget = SessionBudget(limits.session_tokens if limits else state.settings.session_token_budget,
                                     limits.session_cost_usd if limits else state.settings.session_cost_budget_usd)
         self.history: list[Message] = []
+        self.scratch: dict[str, Any] = {}  # tool results kept server-side for this conversation
         self.tools: ToolRegistry = state.tools
 
         # client preferences
@@ -454,6 +455,9 @@ class Session(RolesMixin, SovereignMixin):
             user_id=self.user_id, session_id=self.id, router=self.state.router, media=self.state.media,
             video_jobs=self.state.video_jobs, emit=self.conn.send_json, latest_frame=self.frame, env=env,
             docs=getattr(self.state, "docs", None), cloud=getattr(self.state, "cloud", None), dbs=getattr(self.state, "dbs", None), apis=getattr(self.state, "apis", None),
+            scratch=self.scratch, llm_for=self.llm_for, charge=self.budget.charge,
+            finance_config=(await self.state.orgs.policy(self.principal.org_id)).finance if self.principal else None,
+            finance_records=getattr(self.state, "invoices", None),
         )
         results: list[ToolResult] = []
         for call in calls:
@@ -476,7 +480,7 @@ class Session(RolesMixin, SovereignMixin):
                 await self.note_result(call.name, tool.policy.scope)
                 results.append(ToolResult(call.id, call.name, str(output)))
                 await self._tool_status(turn_id, call, "done", summary)
-                if tool.policy.scope not in ("media", "help", "documents", "database"):  # these emit their own cards
+                if tool.policy.scope not in ("media", "help", "documents", "database", "finance"):  # these emit their own cards
                     await self.conn.send_json({
                         "type": "tool_result", "turn_id": turn_id, "call_id": call.id, "name": call.name,
                         "content": str(output)[:20_000],
