@@ -32,7 +32,7 @@ PG = {"label": "Finance DB", "host": "127.0.0.1", "database": "fin", "username":
 
 def test_catalog_is_consistent():
     assert len({t.id for t in TYPES}) == len(TYPES)
-    cats = {"documents", "databases", "erp"}
+    cats = {"documents", "databases", "erp", "apis"}
     assert {t.category for t in TYPES} == cats
     for t in TYPES:
         keys = [f.key for f in t.fields]

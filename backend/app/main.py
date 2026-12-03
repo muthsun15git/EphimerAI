@@ -15,6 +15,7 @@ from app.agent.jobs import VideoJobs
 from app.agent.tools import builtin_registry
 from app.api import (
     account_routes,
+    api_routes,
     approval_routes,
     skill_routes,
     org_routes,
@@ -29,6 +30,7 @@ from app.api import (
 from app.config import get_settings
 from app.connectors.manager import CONNECTORS, ConnectorManager
 from app.cloud.service import CloudService
+from app.apis.service import ApiService
 from app.dbs.service import DatabaseService
 from app.docs.service import DocumentService
 from app.mailer import Mailer
@@ -122,6 +124,7 @@ async def lifespan(app: FastAPI):
         db.sessionmaker, app.state.router, settings.data_dir / "documents", contextual=settings.docs_contextual
     )
     app.state.dbs = DatabaseService(app.state.vault, db.sessionmaker)
+    app.state.apis = ApiService(app.state.vault, db.sessionmaker, settings)
     app.state.cloud = CloudService(
         settings.public_url, app.state.vault, db.sessionmaker, app.state.docs, schedule=settings.connectors_enabled
     )
@@ -182,6 +185,7 @@ def create_app() -> FastAPI:
     app.include_router(settings_routes.router)
     app.include_router(approval_routes.router)
     app.include_router(org_routes.router)
+    app.include_router(api_routes.router)
     app.include_router(skill_routes.router)
     app.include_router(audit_routes.router)
     app.include_router(connection_routes.router)

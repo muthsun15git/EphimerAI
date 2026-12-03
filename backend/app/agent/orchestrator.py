@@ -453,7 +453,7 @@ class Session(RolesMixin, SovereignMixin):
         tctx = ToolContext(
             user_id=self.user_id, session_id=self.id, router=self.state.router, media=self.state.media,
             video_jobs=self.state.video_jobs, emit=self.conn.send_json, latest_frame=self.frame, env=env,
-            docs=getattr(self.state, "docs", None), cloud=getattr(self.state, "cloud", None), dbs=getattr(self.state, "dbs", None),
+            docs=getattr(self.state, "docs", None), cloud=getattr(self.state, "cloud", None), dbs=getattr(self.state, "dbs", None), apis=getattr(self.state, "apis", None),
         )
         results: list[ToolResult] = []
         for call in calls:

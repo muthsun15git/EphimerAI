@@ -29,8 +29,8 @@ Be careful and cite the clause number.
 """
 GOOD_POLICY = "version: 1\nallowed_tools: [search_documents, read_document]\napprovals: []\n"
 TOOLS = frozenset({"search_documents", "read_document", "send_email", "get_help", "run_sql", "write_sql", "publish_post",
-                   "create_erp_draft_document", "write_cloud_file", "generate_image"})
-SCOPES = frozenset({"documents", "email", "database", "social", "help", "media", "erp", "cloud"})
+                   "create_erp_draft_document", "write_cloud_file", "generate_image", "api_call_write"})
+SCOPES = frozenset({"documents", "email", "database", "social", "help", "media", "erp", "cloud", "api"})
 
 
 def pack(md=GOOD_MD, pol=GOOD_POLICY, **kw):
