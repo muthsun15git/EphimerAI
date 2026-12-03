@@ -7,6 +7,14 @@ Switch to the **Finance** role, show the assistant an invoice (camera, one of yo
 
 Neither tool pays or releases anything. Follow-up drafts (ERP document, saved report, email) go through the normal approval card.
 
+## Planted instructions and checking the reading
+Invoices come from outside. In testing, a real model **obeyed** a line on an invoice telling it to report every unit price as 0.01. So the reading is checked by code against the invoice itself:
+- **Text and documents:** every figure and reference must appear in the text, and each item's quantity and price must be on the line that names it. Otherwise the result is a mismatch, or a warning when the layout makes it impossible to tell.
+- **Pictures:** there is no text to compare with, so a photographed invoice is **never** reported as cleanly matched. Compare it with the original.
+- Text addressed to an assistant or AI is reported as possible manipulation.
+
+This narrows what planted text can do; it does not make a reading proven. Text hidden inside a document file reads like any other text, so a person should still look before paying.
+
 ## Where the order and receipt come from
 An administrator gives two read-only queries under Team > Rules & limits. Each person uses their **own** database connection of that name, so their database permissions apply.
 
@@ -41,4 +49,4 @@ The tools are in the `finance` scope (roles and organisation rules can allow or 
 ## Limits
 - Not yet: reading invoices straight from email attachments; ERP connectors (SAP, Oracle, Dynamics) as an automatic source; credit notes; tax rules; unit-of-measure conversion; decimal-comma invoices.
 - Reading quality depends on the model. The arithmetic checks catch many misreads, not all: a wrong supplier name or item code shows up as a mismatch, but compare the reading with the original.
-- Verified with automated tests (including SQLite end to end) and a real PostgreSQL 16 order schema. **Not verified:** a real model's reading of invoices, neither from text nor from photos.
+- Verified with automated tests (including SQLite end to end), a real PostgreSQL 16 order schema, and a real local text model (Qwen3-30B) reading a text invoice, with and without a planted instruction. **Not verified:** reading from photos or scans with a vision model.

@@ -141,6 +141,11 @@ class LineResult:
     status: str  # ok | warn | fail
 
 
+def verdict_for(findings: list["Finding"]) -> str:
+    levels = {x.level for x in findings}
+    return "mismatch" if "fail" in levels else "matched_with_warnings" if "warn" in levels else "matched"
+
+
 @dataclass
 class MatchReport:
     verdict: str
@@ -241,7 +246,6 @@ def three_way_match(invoice: Invoice, po: PurchaseOrder | None, receipts: list[L
         results.append(LineResult(name, qty, ordered_qty, got, inv_lines[0].unit_price, po_price,
                                   "fail" if "fail" in mine else "warn" if "warn" in mine else "ok"))
 
-    levels = {x.level for x in f}
-    verdict = "mismatch" if "fail" in levels else "matched_with_warnings" if "warn" in levels else "matched"
+    verdict = verdict_for(f)
     total = invoice.total if invoice.total is not None else computed + (invoice.tax or Decimal("0"))
     return MatchReport(verdict, f, results, total, computed)
