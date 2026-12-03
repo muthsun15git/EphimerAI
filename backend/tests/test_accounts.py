@@ -21,7 +21,7 @@ from app.security.ratelimit import FailureLimiter, HitLimiter
 from tests.test_realtime import FakeLLM, FakeRouter
 
 CODE = "letmein"
-KEY_RE = re.compile(r"claw-[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}")
+KEY_RE = re.compile(r"eph-[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}-[A-Z2-9]{5}")
 
 
 def jpeg(color="red", size=(800, 600)) -> bytes:
@@ -47,7 +47,7 @@ def outbox(monkeypatch):
 @pytest.fixture
 def env(settings, monkeypatch, outbox):
     settings.require_registration = True
-    settings.smtp_host, settings.smtp_from = "smtp.test", "Claw <no-reply@test>"
+    settings.smtp_host, settings.smtp_from = "smtp.test", "EphimerAI <no-reply@test>"
     monkeypatch.setattr("app.main.get_settings", lambda: settings)
     with TestClient(create_app()) as client:
         yield client, client.app.state, outbox
@@ -83,9 +83,9 @@ def test_keys_are_readable_random_and_forgiving_to_type():
     keys = {generate_key() for _ in range(200)}
     assert len(keys) == 200 and all(KEY_RE.fullmatch(k) for k in keys)
     k = generate_key()
-    for variant in (k, k.lower(), k.replace("-", ""), k.upper().replace("CLAW-", ""), f"  {k}  ", k.replace("-", " ")):
+    for variant in (k, k.lower(), k.replace("-", ""), k.upper().replace("EPH-", ""), f"  {k}  ", k.replace("-", " ")):
         assert normalize_key(variant) == k
-    for bad in ("", "letmein", k[:-1], k + "A", k.replace("2", "0", 1) if "2" in k else k + "0", "claw-" + "I" * 20):
+    for bad in ("", "letmein", k[:-1], k + "A", k.replace("2", "0", 1) if "2" in k else k + "0", "eph-" + "I" * 20):
         assert normalize_key(bad) is None
 
 
@@ -168,7 +168,7 @@ def test_pre_accounts_cookies_are_signed_out_and_single_owner_mode_still_works(e
 def test_wrong_keys_are_rejected_generically_then_rate_limited(env):
     client, _, _ = env
     for _ in range(8):
-        r = client.post("/api/auth/login", json={"code": "claw-AAAAA-AAAAA-AAAAA-AAAAA"})
+        r = client.post("/api/auth/login", json={"code": "eph-AAAAA-AAAAA-AAAAA-AAAAA"})
         assert r.status_code == 401 and "isn't right" in r.json()["detail"]
     blocked = client.post("/api/auth/login", json={"code": CODE})  # even the right code waits out the lockout
     assert blocked.status_code == 429 and int(blocked.headers["Retry-After"]) > 0 and "Too many" in blocked.json()["detail"]
@@ -414,7 +414,7 @@ def test_the_assistant_greets_a_guest_and_walks_them_through_setup(env):
         ws.send_json({"type": "greet", "hour": 9})
         ev = events_until(ws, "assistant_done")
         assert {"type": "onboarding", "step": "ask"} in ev
-        assert any("welcome to Claw" in e.get("text", "") and "set up your account" in e.get("text", "") for e in ev)
+        assert any("welcome to EphimerAI" in e.get("text", "") and "set up your account" in e.get("text", "") for e in ev)
 
         ws.send_json({"type": "text", "text": "Not now, maybe later"})
         assert {"type": "onboarding", "step": "declined"} in events_until(ws, "assistant_done")
@@ -637,15 +637,15 @@ def smtp_server():
 
 async def test_mailer_delivers_a_real_message_over_smtp(settings, smtp_server):
     settings.smtp_host, settings.smtp_port, settings.smtp_security = "127.0.0.1", smtp_server.server_address[1], "none"
-    settings.smtp_from = "Claw <no-reply@example.com>"
+    settings.smtp_from = "EphimerAI <no-reply@example.com>"
     from app.security.emails import key_email
 
-    subject, text, html = key_email("Ada Lovelace", "claw-ABCDE-FGHJK-LMNPQ-RSTUV", "https://example.com")
+    subject, text, html = key_email("Ada Lovelace", "eph-ABCDE-FGHJK-LMNPQ-RSTUV", "https://example.com")
     await Mailer(settings).send("ada@example.com", subject, text, html)
     msg = emaillib.message_from_string(smtp_server.messages[0], policy=emaillib.policy.default)
-    assert msg["To"] == "ada@example.com" and msg["From"] == "Claw <no-reply@example.com>" and msg["Subject"] == "Your Claw access key"
+    assert msg["To"] == "ada@example.com" and msg["From"] == "EphimerAI <no-reply@example.com>" and msg["Subject"] == "Your EphimerAI access key"
     body = msg.get_body(("plain",)).get_content()
-    assert "claw-ABCDE-FGHJK-LMNPQ-RSTUV" in body and "Hi Ada," in body and msg.get_body(("html",)) is not None
+    assert "eph-ABCDE-FGHJK-LMNPQ-RSTUV" in body and "Hi Ada," in body and msg.get_body(("html",)) is not None
 
 
 async def test_mailer_failures_are_friendly_and_unconfigured_mail_is_reported(settings):
@@ -655,3 +655,8 @@ async def test_mailer_failures_are_friendly_and_unconfigured_mail_is_reported(se
     settings.smtp_host, settings.smtp_port, settings.smtp_security, settings.smtp_from = "127.0.0.1", 1, "none", "x@y.com"
     with pytest.raises(MailError, match="Couldn't send"):
         await Mailer(settings).send("a@b.com", "s", "t")
+
+
+def test_a_bare_key_that_starts_like_the_prefix_is_not_cut_short():
+    bare = "EPH" + "A" * 17
+    assert normalize_key(bare) == "eph-EPHAA-AAAAA-AAAAA-AAAAA" == normalize_key("eph-" + bare)

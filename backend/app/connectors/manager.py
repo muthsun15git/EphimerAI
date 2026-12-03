@@ -1,6 +1,6 @@
 """Runs the MCP connector servers and bridges their tools into the agent.
 
-Sandbox boundary (NemoClaw/OpenShell-style):
+Sandbox boundary (OpenShell-style):
 - Each connector is a separate process speaking MCP over stdio.
 - Only tools listed in CONNECTORS are exposed to the model (default deny);
   the backend, not the server, decides which tools mutate external state and
@@ -32,7 +32,7 @@ from app.security.vault import Vault
 
 log = logging.getLogger(__name__)
 
-CREDS_KEY = "claw/credentials"
+CREDS_KEY = "ephimerai/credentials"
 MAX_RESULT_CHARS = 12_000
 CALL_TIMEOUT_S = 60
 

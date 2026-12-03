@@ -221,7 +221,7 @@ def parse_pack(skill_md: str, policy_yaml: str, *, source: str = "builtin", know
 # ---------------------------------------------------------------- choosing a role from what the person says
 
 _SWITCH = re.compile(
-    r"^\s*(?:(?:please|hey|ok(?:ay)?|claw)[,\s]+)*(?:switch|change|go|move)\s+(?:over\s+)?(?:back\s+)?to\s+(?:the\s+|my\s+)?(.+?)"
+    r"^\s*(?:(?:please|hey|ok(?:ay)?|ephimer(?:\s*a\.?i\.?)?)[,\s]+)*(?:switch|change|go|move)\s+(?:over\s+)?(?:back\s+)?to\s+(?:the\s+|my\s+)?(.+?)"
     r"(?:\s+(?:mode|role|skill|assistant|pack|hat))?\s*[.!?]*\s*$", re.I)
 _USE = re.compile(r"^\s*(?:please\s+)?(?:be|use|become)\s+(?:the\s+|my\s+)?(.+?)\s+(?:mode|role|skill|assistant|pack)\s*[.!?]*\s*$", re.I)
 _AUTO = {"auto", "automatic", "automatically", "auto mode", "automatic mode"}

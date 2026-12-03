@@ -1,6 +1,6 @@
 """MCP server: LinkedIn and X (Twitter) posting via the user's own OAuth2 tokens.
 
-Credentials arrive per call in the MCP request `_meta` under "claw/credentials":
+Credentials arrive per call in the MCP request `_meta` under "ephimerai/credentials":
 
   {"linkedin": {"access_token": "...", "person_id": "..."},
    "x": {"access_token": "...", "user_id": "...", "username": "..."}}
@@ -19,15 +19,15 @@ import httpx
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-X_API = os.environ.get("CLAW_X_API_BASE", "https://api.x.com/2").rstrip("/")
-LINKEDIN_API = os.environ.get("CLAW_LINKEDIN_API_BASE", "https://api.linkedin.com").rstrip("/")
-CREDS_KEY = "claw/credentials"
+X_API = os.environ.get("EPHIMERAI_X_API_BASE", "https://api.x.com/2").rstrip("/")
+LINKEDIN_API = os.environ.get("EPHIMERAI_LINKEDIN_API_BASE", "https://api.linkedin.com").rstrip("/")
+CREDS_KEY = "ephimerai/credentials"
 LIMITS = {"x": 280, "linkedin": 3000}
 
 Network = Literal["linkedin", "x"]
 
 mcp = MCPServer(
-    "claw-social",
+    "ephimerai-social",
     instructions="Draft and publish posts to the user's own LinkedIn and X accounts, and read X mentions.",
 )
 
@@ -44,7 +44,7 @@ def _creds(ctx: Context, network: str) -> dict[str, Any]:
 def linkedin_version() -> str:
     """LinkedIn's versioned API wants a recent YYYYMM release; versions stay live
     for about a year, so two months back is always supported."""
-    override = os.environ.get("CLAW_LINKEDIN_VERSION")
+    override = os.environ.get("EPHIMERAI_LINKEDIN_VERSION")
     if override:
         return override
     today = date.today()

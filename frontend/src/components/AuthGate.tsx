@@ -8,7 +8,7 @@ import LoginIntro from "./LoginIntro";
 type State = { status: "loading" } | { status: "signed-out"; error?: string } | { status: "signed-in"; me: Me };
 
 /** Set by the onboarding when an account was just created, so the sign-in page can say what to do next. */
-export const REGISTERED_NOTICE = "claw.registeredNotice";
+export const REGISTERED_NOTICE = "ephimerai.registeredNotice";
 
 type Notice = { emailHint: string; emailed: boolean };
 type Provider = { id: string; label: string };
@@ -114,7 +114,7 @@ export default function AuthGate({ children }: { children: (me: Me) => ReactNode
       >
         <div className="flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-cyan shadow-[0_0_10px] shadow-cyan" />
-          <h1 className="font-mono text-sm tracking-widest text-muted uppercase">Claw Assistant</h1>
+          <h1 className="font-mono text-sm tracking-widest text-muted">EphimerAI Assistant</h1>
         </div>
 
         {state.status === "loading" ? (
@@ -154,7 +154,7 @@ export default function AuthGate({ children }: { children: (me: Me) => ReactNode
                   autoCapitalize="none"
                   spellCheck={false}
                   type={show ? "text" : "password"}
-                  placeholder="claw-XXXXX-XXXXX-XXXXX-XXXXX"
+                  placeholder="eph-XXXXX-XXXXX-XXXXX-XXXXX"
                   className={`${inputCls} font-mono`}
                 />
                 <button type="button" onClick={() => setShow((s) => !s)} className="shrink-0 rounded-lg border border-line px-3 text-xs text-muted hover:text-ink">

@@ -214,7 +214,7 @@ class KieVideo:
         data = await self._call(
             "POST",
             "/api/file-base64-upload",
-            json={"base64Data": data_url(image), "uploadPath": "claw-assistant/frames", "fileName": f"frame.{ext}"},
+            json={"base64Data": data_url(image), "uploadPath": "ephimerai/frames", "fileName": f"frame.{ext}"},
         )
         return data["downloadUrl"]
 

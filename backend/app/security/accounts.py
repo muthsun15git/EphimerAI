@@ -1,6 +1,6 @@
 """Accounts: registration, personal access keys, profile photo.
 
-A personal key looks like  claw-7H3KQ-9M2XD-P4WTE-R8VNA  (20 random characters from a 32-letter alphabet
+A personal key looks like  eph-7H3KQ-9M2XD-P4WTE-R8VNA  (20 random characters from a 32-letter alphabet
 without look-alikes, about 100 bits). Only a keyed hash (HMAC-SHA256 with APP_SECRET) is stored, so the key can
 be shown once, emailed, and never read back.
 """
@@ -47,16 +47,17 @@ class RegisterResult:
 
 def generate_key() -> str:
     groups = ("".join(secrets.choice(KEY_ALPHABET) for _ in range(KEY_GROUP_LEN)) for _ in range(KEY_GROUPS))
-    return "claw-" + "-".join(groups)
+    return "eph-" + "-".join(groups)
 
 
 def normalize_key(raw: str) -> str | None:
     """Accept a key typed any reasonable way (case, spaces, missing dashes); None if it can't be a key."""
     s = re.sub(r"[\s-]", "", raw or "").upper()
-    s = s.removeprefix("CLAW")
+    if len(s) > KEY_GROUPS * KEY_GROUP_LEN:  # a bare key may itself begin with these letters
+        s = s.removeprefix("EPH")
     if len(s) != KEY_GROUPS * KEY_GROUP_LEN or any(c not in KEY_ALPHABET for c in s):
         return None
-    return "claw-" + "-".join(s[i : i + KEY_GROUP_LEN] for i in range(0, len(s), KEY_GROUP_LEN))
+    return "eph-" + "-".join(s[i : i + KEY_GROUP_LEN] for i in range(0, len(s), KEY_GROUP_LEN))
 
 
 def mask_email(email: str) -> str:

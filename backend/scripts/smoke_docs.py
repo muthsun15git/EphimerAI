@@ -64,7 +64,7 @@ QUERIES = [
 
 
 async def main() -> int:
-    settings = Settings(data_dir=Path(tempfile.mkdtemp(prefix="claw-docs-smoke-")), database_url="")
+    settings = Settings(data_dir=Path(tempfile.mkdtemp(prefix="ephimerai-docs-smoke-")), database_url="")
     db = Database(settings)
     await db.create_all()
     async with db.sessionmaker() as s:

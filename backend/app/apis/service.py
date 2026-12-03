@@ -264,7 +264,7 @@ class ApiService:
             if p["in"] == "query" and p["required"] and p["name"] not in query_args:
                 raise ApiError(f"Missing required query parameter '{p['name']}' for {op.id}.")
 
-        headers: dict[str, str] = {"Accept": "application/json, */*;q=0.5", "User-Agent": "claw-assistant"}
+        headers: dict[str, str] = {"Accept": "application/json, */*;q=0.5", "User-Agent": "ephimerai-assistant"}
         for key, value in header_args.items():
             if key.lower() in BLOCKED_HEADERS or ("header", key) not in declared:
                 raise ApiError(f"The header '{key}' can't be set.")

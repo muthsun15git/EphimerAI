@@ -47,7 +47,7 @@ const MODALITY_LABELS: Record<string, string> = {
   video: "Video generation",
 };
 const OPENAI_VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"];
-const PREFS_KEY = "claw.voicePrefs";
+const PREFS_KEY = "ephimerai.voicePrefs";
 
 // ---------------------------------------------------------------- shared UI
 

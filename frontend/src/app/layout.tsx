@@ -4,11 +4,11 @@ import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Claw Assistant",
+  title: "EphimerAI Assistant",
   description: "Vision + voice multimodal AI assistant",
   manifest: "/manifest.json",
   icons: { icon: "/icon.svg", apple: "/apple-touch-icon.png" },
-  appleWebApp: { capable: true, title: "Claw", statusBarStyle: "black-translucent" },
+  appleWebApp: { capable: true, title: "EphimerAI", statusBarStyle: "black-translucent" },
 };
 
 export const viewport: Viewport = {

@@ -91,7 +91,7 @@ async def export(
 
     ext = "jsonl" if format == "jsonl" else "csv"
     return StreamingResponse(lines(), media_type="application/x-ndjson" if ext == "jsonl" else "text/csv",
-                             headers={"Content-Disposition": f'attachment; filename="claw-activity.{ext}"'})
+                             headers={"Content-Disposition": f'attachment; filename="ephimerai-activity.{ext}"'})
 
 
 @router.get("/verify")

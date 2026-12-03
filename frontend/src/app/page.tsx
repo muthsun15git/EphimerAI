@@ -104,7 +104,7 @@ function Workspace({ me }: { me: Me }) {
       <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div className="flex items-center gap-2">
           <span className={`h-2 w-2 rounded-full ${dot}`} title={connection} />
-          <h1 className="font-mono text-sm tracking-widest uppercase">Claw</h1>
+          <h1 className="font-mono text-sm tracking-widest">EphimerAI</h1>
           {connection !== "open" && <span className="font-mono text-[11px] text-amber">{connection}…</span>}
         </div>
         <div className="flex items-center gap-2 sm:gap-3">

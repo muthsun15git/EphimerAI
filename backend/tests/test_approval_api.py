@@ -157,7 +157,7 @@ def test_export_as_csv_and_jsonl_is_safe_to_open_in_a_spreadsheet(harness):
     client, state = harness([])
     seed_log(client, state, 7)
     r = client.get("/api/audit/export?format=csv")
-    assert r.headers["content-type"].startswith("text/csv") and "claw-activity.csv" in r.headers["content-disposition"]
+    assert r.headers["content-type"].startswith("text/csv") and "ephimerai-activity.csv" in r.headers["content-disposition"]
     rows = list(csv.reader(io.StringIO(r.text)))
     assert rows[0][:5] == ["seq", "ts", "action", "decision", "status"] and len(rows) == 8
     details = [row[5] for row in rows[1:]]
