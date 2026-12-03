@@ -33,11 +33,23 @@ class Identity:
 class SessionSigner:
     def __init__(self, settings: Settings):
         self._serializer = URLSafeTimedSerializer(settings.app_secret, salt="mca-session")
+        self._values = URLSafeTimedSerializer(settings.app_secret, salt="mca-value")
         self.max_age = settings.session_max_age_days * 86400
         self._public = urlparse(settings.public_url)
 
     def issue(self, user_id: str, kind: str = "user") -> str:
         return self._serializer.dumps({"uid": user_id, "k": kind})
+
+    def sign_value(self, value: str) -> str:
+        """A signed short string for a one-off cookie (not a session: different salt)."""
+        return self._values.dumps(value)
+
+    def unsign_value(self, token: str | None, max_age: int) -> str | None:
+        try:
+            value = self._values.loads(token or "", max_age=max_age)
+        except BadSignature:
+            return None
+        return value if isinstance(value, str) else None
 
     def max_age_for(self, kind: str) -> int:
         return min(self.max_age, GUEST_TTL_S) if kind == "guest" else self.max_age

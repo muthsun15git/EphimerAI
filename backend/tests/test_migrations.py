@@ -40,14 +40,14 @@ async def test_a_legacy_database_is_upgraded_in_place_without_losing_rows(settin
     assert "seq" not in await cols(db, "audit_log")
 
     applied = await run_migrations(db, settings)
-    assert applied == ["0001_audit_chain"]
+    assert applied == ["0001_audit_chain", "0002_email_proof"]
     assert {"seq", "prev_hash", "entry_hash", "approval_id"} <= await cols(db, "audit_log")
     async with db.engine.connect() as conn:
         rows = (await conn.execute(text("SELECT action, decision, params FROM audit_log ORDER BY id"))).all()
         recorded = [r[0] for r in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()]
         indexes = {r[0] for r in (await conn.execute(text("SELECT name FROM sqlite_master WHERE type='index'"))).all()}
     assert [r[0] for r in rows] == ["send_email", "run_sql"] and "a@b.c" in rows[0][2]  # data intact
-    assert recorded == ["0001_audit_chain"] and "ix_audit_log_seq" in indexes
+    assert recorded == ["0001_audit_chain", "0002_email_proof"] and "ix_audit_log_seq" in indexes
     backups = list((settings.data_dir / "backups").glob("assistant-*-before-0001_audit_chain.db"))
     assert len(backups) == 1
     old = sqlite3.connect(backups[0])  # the backup is the pre-migration database
@@ -58,7 +58,7 @@ async def test_a_legacy_database_is_upgraded_in_place_without_losing_rows(settin
 async def test_running_again_does_nothing_and_a_fresh_database_just_records_it(settings):
     db = Database(settings)
     await db.create_all()  # fresh: the models already have the columns
-    assert await run_migrations(db, settings) == ["0001_audit_chain"]  # recorded, nothing altered, no backup of an empty db
+    assert await run_migrations(db, settings) == ["0001_audit_chain", "0002_email_proof"]  # recorded, nothing altered, no backup of an empty db
     assert await run_migrations(db, settings) == []
     assert not (settings.data_dir / "backups").exists() or not list((settings.data_dir / "backups").glob("*.db"))
     await db.dispose()

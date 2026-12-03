@@ -26,3 +26,6 @@ next-env.d.ts
 Thumbs.db
 .vscode/
 .idea/
+
+# also when it is a link (worktrees share one install)
+node_modules

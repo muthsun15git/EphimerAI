@@ -153,6 +153,9 @@ class Account(Base):
     phone: Mapped[str | None] = mapped_column(String(32))
     key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     has_photo: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Proof the person controls `email`: a key was sent there and then used to sign in, or an identity provider vouched.
+    key_emailed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     registered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     key_rotated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -252,3 +255,19 @@ class ScheduledJob(Base):
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ExternalIdentity(Base):
+    """A sign-in at an identity provider (e.g. Google) that belongs to one of our users."""
+
+    __tablename__ = "external_identities"
+    __table_args__ = (UniqueConstraint("issuer", "subject"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(32))
+    issuer: Mapped[str] = mapped_column(String(255))
+    subject: Mapped[str] = mapped_column(String(255))  # the provider's stable id for the person (never the email)
+    email: Mapped[str] = mapped_column(String(254), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

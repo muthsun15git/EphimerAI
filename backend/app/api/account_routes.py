@@ -66,6 +66,7 @@ async def register(body: RegisterIn, request: Request, response: Response, ident
     elif mail.configured:
         try:
             await mail.send(result.email, *key_email(result.name, result.key, state.settings.public_url, reason="register"))
+            await state.accounts.mark_key_emailed(ident.user_id)
         except MailError as exc:
             await state.accounts.undo_register(ident.user_id)  # nothing was delivered: let them try again
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
@@ -123,7 +124,7 @@ async def rotate_key(request: Request, user_id: str = Depends(current_user_id)) 
             await state.mailer.send(acct.email, *key_email(profile["name"], key, state.settings.public_url, reason="rotate"))
         except MailError as exc:
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
-        await state.accounts.set_key(user_id, key)
+        await state.accounts.set_key(user_id, key, emailed=True)
         return {"status": "emailed", "email_hint": profile["email_hint"], "key": None}
     await state.accounts.set_key(user_id, key)
     return {"status": "shown", "email_hint": profile["email_hint"], "key": key}

@@ -48,8 +48,15 @@ def _m0001_audit_chain(conn: Connection) -> None:
     conn.execute(text("CREATE INDEX IF NOT EXISTS ix_audit_log_approval_id ON audit_log (approval_id)"))
 
 
+def _m0002_email_proof(conn: Connection) -> None:
+    # Existing accounts start unproven: whether their key was ever emailed isn't known, so they link a provider once
+    # from Settings (or get the flag with their next emailed key).
+    add_columns(conn, "accounts", {"key_emailed": "BOOLEAN NOT NULL DEFAULT 0", "email_verified": "BOOLEAN NOT NULL DEFAULT 0"})
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration("0001_audit_chain", "Hash-chain columns and approval link on the audit log", _m0001_audit_chain),
+    Migration("0002_email_proof", "Record whether an account's email address is proven", _m0002_email_proof),
 )
 
 
