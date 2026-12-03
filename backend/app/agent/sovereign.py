@@ -71,6 +71,7 @@ class SovereignMixin:
 
     async def reset_conversation(self) -> None:
         self.history.clear()
+        self.scratch.clear()
         self.taint, self._masker, self._masker_key = PUBLIC, None, None
         await self._announce_level()
 

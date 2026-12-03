@@ -42,6 +42,7 @@ from app.agent.parked import run_parked
 from app.security.accounts import AccountService
 from app.security.orgs import OrgService
 from app.skills import SkillRegistry
+from app.finance.records import InvoiceRecords
 from app.sovereignty.service import SovereigntyService
 from app.security.audit import AuditTrail, FileSink, SyslogSink, WebhookSink
 from app.security.auth import SessionSigner
@@ -86,6 +87,7 @@ async def lifespan(app: FastAPI):
     app.state.accounts = AccountService(settings, db.sessionmaker)
     app.state.orgs = OrgService(settings, db.sessionmaker)
     app.state.sovereignty = SovereigntyService(app.state.vault, db.sessionmaker)
+    app.state.invoices = InvoiceRecords(db.sessionmaker, app.state.orgs)
     await app.state.orgs.backfill()
     app.state.login_limiter = FailureLimiter(max_failures=8, window_s=600)  # wrong keys per client
     app.state.mail_limiter = HitLimiter(limit=5, window_s=3600)  # emails sent per client / account per hour

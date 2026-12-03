@@ -1,5 +1,5 @@
 version: 1
-allowed_tools: ["scope:api", "scope:documents", "scope:database", "scope:erp", "scope:cloud", "scope:email"]
+allowed_tools: ["scope:finance", "scope:api", "scope:documents", "scope:database", "scope:erp", "scope:cloud", "scope:email"]
 approvals: [api_call_write, create_erp_draft_document, write_sql, write_cloud_file]
 connections: [erp, database]
 sensitivity: internal

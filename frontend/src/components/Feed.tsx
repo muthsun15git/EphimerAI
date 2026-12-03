@@ -95,7 +95,7 @@ function Item({ item, assistant }: { item: FeedItem; assistant: Assistant }) {
     case "help":
       return <HelpCard topic={item.topic} articles={item.articles} onAsk={(text) => void assistant.sendText(text)} />;
     case "table":
-      return <DataTable title={item.title} sql={item.sql} columns={item.columns} rows={item.rows} truncated={item.truncated} />;
+      return <DataTable title={item.title} sql={item.sql} columns={item.columns} rows={item.rows} truncated={item.truncated} note={item.note} warn={item.warn} findings={item.findings} />;
     case "citations":
       return <Sources query={item.query} sources={item.sources} />;
     case "error":
