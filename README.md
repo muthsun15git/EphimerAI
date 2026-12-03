@@ -54,8 +54,8 @@ Approval requests appear as a card on **every device you're signed in on**. You 
 
 ### 1. Get the code
 ```bash
-git clone <this-repo> multimodal-claw-assistant
-cd multimodal-claw-assistant
+git clone https://github.com/muthsun15git/EphimerAI.git
+cd EphimerAI
 ```
 
 ### 2. Run the setup wizard
