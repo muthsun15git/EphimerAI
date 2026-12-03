@@ -10,7 +10,8 @@ import uuid
 from typing import Any
 
 from app.finance import extract
-from app.finance.match import Invoice, MatchInputError, PurchaseOrder, Tolerances, lines_from, three_way_match
+from app.finance.ground import verify_reading
+from app.finance.match import Invoice, MatchInputError, PurchaseOrder, Tolerances, lines_from, three_way_match, verdict_for
 from app.finance.sources import load_from_database
 from app.router.types import ProviderError, ToolSpec
 from app.security.guardrails import ToolPolicy
@@ -56,15 +57,19 @@ async def _read_invoice(args: dict[str, Any], ctx: Any) -> str:
 
     kept = ctx.scratch.setdefault("invoices", {})
     invoice_id = "inv-" + uuid.uuid4().hex[:8]
-    kept[invoice_id] = {"data": data, "source": source}
+    # Checked now, against exactly what the model was given; the verdict can only get stricter later.
+    checks = verify_reading(data, None if image is not None else (text or "")[:extract.MAX_TEXT])
+    kept[invoice_id] = {"data": data, "source": source, "checks": checks}
     while len(kept) > MAX_KEPT:
         kept.pop(next(iter(kept)))
     await ctx.emit({"type": "table", "title": f"Invoice {data.get('invoice_number') or '(no number)'} from {data.get('vendor') or 'unknown supplier'}",
-                    "sql": "", "note": f"Read from {source}. Check it against the original.",
+                    "sql": "", "note": f"Read from {source}. Check it against the original.", "warn": any(c.level == "fail" for c in checks),
+                    "findings": [f"{c.level.upper()}: {c.message}" for c in checks],
                     "columns": ["item", "description", "qty", "unit_price"],
                     "rows": [[l.get("item"), l.get("description"), l.get("qty"), l.get("unit_price")] for l in data["lines"][:100]],
                     "truncated": len(data["lines"]) > 100})
-    return (f"invoice_id: {invoice_id}\nRead from {source}; tell the user to check it against the original.\n"
+    problems = "".join(f"CHECK {c.level.upper()}: {c.message}\n" for c in checks)
+    return (f"invoice_id: {invoice_id}\nRead from {source}; tell the user to check it against the original.\n" + problems
             + json.dumps(data, ensure_ascii=False)[:6000] + "\nNow call match_invoice with this invoice_id.")
 
 
@@ -90,6 +95,8 @@ async def _match_invoice(args: dict[str, Any], ctx: Any) -> str:
                                    str(po_raw.get("currency") or ""), lines_from(po_raw.get("lines"), "purchase order"))
             receipts = lines_from(grn_raw, "goods receipt", priced=False) if grn_raw else None
         report = three_way_match(invoice, po, receipts, tolerances)
+        report.findings[:0] = kept["checks"]  # how far the reading itself can be trusted
+        report.verdict = verdict_for(report.findings)
     except MatchInputError as exc:
         return f"Couldn't match: {exc}"
 
