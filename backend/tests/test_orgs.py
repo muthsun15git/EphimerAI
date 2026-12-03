@@ -59,7 +59,7 @@ def test_limits_follow_department_over_role_and_never_exceed_the_server_ceiling(
 def test_invite_codes_are_forgiving_to_type():
     code = generate_invite()
     assert normalize_invite(code.lower().replace("-", " ")) == code
-    assert normalize_invite("join-AAAAA") is None and normalize_invite("claw-AAAAA-AAAAA-AAAAA-AAAAA") is None
+    assert normalize_invite("join-AAAAA") is None and normalize_invite("eph-AAAAA-AAAAA-AAAAA-AAAAA") is None
 
 
 # ---------------------------------------------------------------- invites and joining (service level)
@@ -422,7 +422,7 @@ def test_an_invite_used_up_between_entering_and_registering_stops_the_signup(env
     r = client.post("/api/account/register", json={"name": "Late", "email": "late@example.com"})
     assert r.status_code == 409 and "invite" in r.json()["detail"].lower()
     # nothing was created for them, so they can ask for a new invite and try again
-    assert client.post("/api/auth/login", json={"code": "claw-AAAAA-AAAAA-AAAAA-AAAAA"}).status_code == 401
+    assert client.post("/api/auth/login", json={"code": "eph-AAAAA-AAAAA-AAAAA-AAAAA"}).status_code == 401
 
 
 def test_admin_actions_are_written_to_the_tamper_evident_audit_trail(env):

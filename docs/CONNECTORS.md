@@ -176,12 +176,12 @@ Connections are **read-only by default**, and that is enforced in layers:
 
    ```sql
    -- PostgreSQL
-   CREATE ROLE claw_reader LOGIN PASSWORD '...';
-   GRANT CONNECT ON DATABASE shop TO claw_reader;
-   GRANT USAGE ON SCHEMA public TO claw_reader;
-   GRANT SELECT ON ALL TABLES IN SCHEMA public TO claw_reader;
+   CREATE ROLE ephimerai_reader LOGIN PASSWORD '...';
+   GRANT CONNECT ON DATABASE shop TO ephimerai_reader;
+   GRANT USAGE ON SCHEMA public TO ephimerai_reader;
+   GRANT SELECT ON ALL TABLES IN SCHEMA public TO ephimerai_reader;
    -- MySQL
-   CREATE USER 'claw_reader'@'%' IDENTIFIED BY '...';  GRANT SELECT ON shop.* TO 'claw_reader'@'%';
+   CREATE USER 'ephimerai_reader'@'%' IDENTIFIED BY '...';  GRANT SELECT ON shop.* TO 'ephimerai_reader'@'%';
    ```
 
    SQL Server has no session-level read-only mode, so for SQL Server a read-only login matters most.

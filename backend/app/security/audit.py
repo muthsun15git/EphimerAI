@@ -99,7 +99,7 @@ class WebhookSink:
         body = canonical(entry).encode()
         headers = {"Content-Type": "application/json"}
         if self.secret:
-            headers["X-Claw-Signature"] = "sha256=" + hmac.new(self.secret.encode(), body, hashlib.sha256).hexdigest()
+            headers["X-EphimerAI-Signature"] = "sha256=" + hmac.new(self.secret.encode(), body, hashlib.sha256).hexdigest()
         async with httpx.AsyncClient(timeout=5, transport=self._transport) as http:
             resp = await http.post(self.url, content=body, headers=headers)
             resp.raise_for_status()
@@ -114,13 +114,13 @@ class SyslogSink:
             host, _, port = address.rpartition(":")
             target = (host, int(port))
         handler = logging.handlers.SysLogHandler(address=target)
-        self._logger = logging.getLogger("claw.audit.syslog")
+        self._logger = logging.getLogger("ephimerai.audit.syslog")
         self._logger.propagate = False
         self._logger.setLevel(logging.INFO)
         self._logger.handlers = [handler]
 
     async def emit(self, entry: dict[str, Any]) -> None:
-        await asyncio.to_thread(self._logger.info, "claw-audit %s", canonical(entry))
+        await asyncio.to_thread(self._logger.info, "ephimerai-audit %s", canonical(entry))
 
 
 # ---------------------------------------------------------------- the trail

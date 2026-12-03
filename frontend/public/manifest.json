@@ -1,6 +1,6 @@
 {
-  "name": "Claw Assistant",
-  "short_name": "Claw",
+  "name": "EphimerAI Assistant",
+  "short_name": "EphimerAI",
   "description": "Vision + voice multimodal AI assistant",
   "id": "/",
   "start_url": "/",

@@ -15,7 +15,7 @@ const VIDEO_BPS = 1_500_000;
 const AUDIO_BPS = 64_000;
 
 /** Other parts of the app (the menu) ask the camera to open or to get ready to record through this event. */
-export const CAMERA_EVENT = "claw:camera";
+export const CAMERA_EVENT = "ephimerai:camera";
 
 type Facing = "environment" | "user";
 type Clip = { url: string; blob: Blob; seconds: number; mime: string; hasAudio: boolean };

@@ -148,7 +148,7 @@ def run_postgres() -> None:
     if not image_present("postgres:16"):
         print("\n== PostgreSQL == skipped (image postgres:16 not present)")
         return
-    name, pw, port = f"claw-smoke-pg-{secrets.token_hex(3)}", secrets.token_urlsafe(12), 55432
+    name, pw, port = f"ephimerai-smoke-pg-{secrets.token_hex(3)}", secrets.token_urlsafe(12), 55432
     docker("run", "-d", "--rm", "--name", name, "-e", f"POSTGRES_PASSWORD={pw}", "-e", "POSTGRES_DB=shop",
            "-p", f"127.0.0.1:{port}:5432", "postgres:16")
     try:
@@ -175,7 +175,7 @@ def run_mysql() -> None:
     if not image_present("mysql:8.4"):
         print("\n== MySQL == skipped (image mysql:8.4 not present)")
         return
-    name, pw, port = f"claw-smoke-my-{secrets.token_hex(3)}", secrets.token_urlsafe(12), 53306
+    name, pw, port = f"ephimerai-smoke-my-{secrets.token_hex(3)}", secrets.token_urlsafe(12), 53306
     docker("run", "-d", "--rm", "--name", name, "-e", f"MYSQL_ROOT_PASSWORD={pw}", "-e", "MYSQL_DATABASE=shop",
            "-p", f"127.0.0.1:{port}:3306", "mysql:8.4")
     try:

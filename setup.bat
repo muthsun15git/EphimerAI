@@ -1,5 +1,5 @@
 @echo off
-rem Multimodal Claw Assistant - Windows setup & launch wizard.
+rem EphimerAI Assistant - Windows setup & launch wizard.
 rem   setup.bat            interactive setup, then start
 rem   setup.bat start      start again with the saved choices
 rem   setup.bat stop       stop Docker services / tunnels

@@ -6,7 +6,7 @@ Every request is made with the user's own credentials, so the ERP's native
 role-based permissions decide what they can read or create; this server adds
 no privileges of its own.
 
-Credentials arrive per call in the MCP request `_meta` under "claw/credentials". OAuth tokens are obtained
+Credentials arrive per call in the MCP request `_meta` under "ephimerai/credentials". OAuth tokens are obtained
 by the backend (this server holds no secrets and no state), which passes the bearer `token`:
 
   {"kind": "sap", "base_url": "https://host/sap/opu/odata/sap", "auth": "basic"|"bearer",
@@ -36,12 +36,12 @@ import httpx
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-CREDS_KEY = "claw/credentials"
+CREDS_KEY = "ephimerai/credentials"
 MAX_ROWS = 100
 _ENTITY_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./: -]*$")
 
 mcp = MCPServer(
-    "claw-erp",
+    "ephimerai-erp",
     instructions=(
         "Query and create records in the user's company ERP (SAP, Oracle Fusion, Dynamics 365, Odoo or ERPNext) with "
         "the user's own permissions. Entity names are backend-specific: SAP service/EntitySet paths, Fusion REST "

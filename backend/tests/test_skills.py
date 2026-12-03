@@ -407,5 +407,5 @@ def test_studio_is_for_administrators_validates_dry_runs_and_audits_publishing(e
 
 
 def _owner_key(outbox):
-    keys = [re.search(r"claw-[A-Z2-9]{5}(?:-[A-Z2-9]{5}){3}", m["text"]).group(0) for m in outbox if "claw-" in m["text"]]
+    keys = [re.search(r"eph-[A-Z2-9]{5}(?:-[A-Z2-9]{5}){3}", m["text"]).group(0) for m in outbox if "eph-" in m["text"]]
     return keys[0]

@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 
 GUEST_GREETING = (
-    "Hello, and welcome to Claw. I'm your personal assistant. Before we begin, I need to set up your account. "
+    "Hello, and welcome to EphimerAI. I'm your EphimerAI Assistant. Before we begin, I need to set up your account. "
     "It takes about a minute. Shall we do it now?"
 )
 

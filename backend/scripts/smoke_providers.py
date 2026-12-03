@@ -137,7 +137,7 @@ async def image(router, user_id, provider):
         gen = await router.get(user_id, "image", provider)
         t0 = time.perf_counter()
         images = await gen.generate("A minimalist flat icon of a cyan microphone on a dark background")
-        out = Path(tempfile.gettempdir()) / f"claw-smoke-{provider}.png"
+        out = Path(tempfile.gettempdir()) / f"ephimerai-smoke-{provider}.png"
         out.write_bytes(images[0].data)
         record(name, bool(images), f"{gen.model}: {len(images[0].data) // 1024} KB in {time.perf_counter() - t0:.1f}s -> {out}")
     except ProviderError as exc:
@@ -163,7 +163,7 @@ async def video(router, user_id, submit: bool):
 
 
 async def main(args) -> int:
-    settings = Settings(data_dir=Path(tempfile.mkdtemp(prefix="claw-smoke-")), database_url="")
+    settings = Settings(data_dir=Path(tempfile.mkdtemp(prefix="ephimerai-smoke-")), database_url="")
     db = Database(settings)
     await db.create_all()
     async with db.sessionmaker() as s:

@@ -22,9 +22,9 @@ async def main(to: str) -> int:
     print(f"Sending via {s.smtp_host}:{s.smtp_port} ({s.smtp_security}) as {s.smtp_user or '(no login)'}, from {s.smtp_from} ...")
     try:
         await mailer.send(
-            to, "Claw test email",
-            "This is a test from Claw. If you can read it, access keys can be emailed from this server.\n",
-            "<p>This is a test from <b>Claw</b>. If you can read it, access keys can be emailed from this server.</p>",
+            to, "EphimerAI test email",
+            "This is a test from EphimerAI. If you can read it, access keys can be emailed from this server.\n",
+            "<p>This is a test from <b>EphimerAI</b>. If you can read it, access keys can be emailed from this server.</p>",
         )
     except MailError as exc:
         print(f"FAILED: {exc}")

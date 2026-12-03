@@ -1,4 +1,4 @@
-# Multimodal Claw Assistant - Windows setup & launch wizard (Windows PowerShell 5.1+).
+# EphimerAI Assistant - Windows setup & launch wizard (Windows PowerShell 5.1+).
 # Invoked by setup.bat; mirrors setup.sh.
 param(
     [Parameter(Position = 0)][ValidateSet("setup", "start", "stop")][string]$Command = "setup",
@@ -229,7 +229,7 @@ function Start-Tunnel {
 # ------------------------------------------------------------------ run
 function Show-Summary {
     Write-Host ""
-    Write-Host "Claw Assistant is starting." -ForegroundColor Cyan
+    Write-Host "EphimerAI Assistant is starting." -ForegroundColor Cyan
     Write-Host "  Open:         $(Get-EnvValue 'PUBLIC_URL')"
     Write-Host "  Access code:  $(Get-EnvValue 'ACCESS_CODE')"
     if ($Https -eq "lan") {
@@ -305,7 +305,7 @@ function Stop-All {
 switch ($Command) {
     "stop" { Stop-All; exit 0 }
     "start" { if (-not (Test-Path $EnvFile)) { Die "No .env yet - run setup.bat first." } }
-    "setup" { Write-Host "Multimodal Claw Assistant setup`n" -ForegroundColor Cyan }
+    "setup" { Write-Host "EphimerAI Assistant setup`n" -ForegroundColor Cyan }
 }
 
 if (-not (Test-Path $EnvFile)) { Copy-Item (Join-Path $Root ".env.example") $EnvFile }

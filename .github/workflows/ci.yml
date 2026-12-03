@@ -66,5 +66,5 @@ jobs:
     needs: [backend, frontend]
     steps:
       - uses: actions/checkout@v5
-      - run: docker build -f backend/Dockerfile -t claw-backend:ci .
-      - run: docker build -t claw-frontend:ci frontend
+      - run: docker build -f backend/Dockerfile -t ephimerai-backend:ci .
+      - run: docker build -t ephimerai-frontend:ci frontend

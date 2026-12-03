@@ -155,7 +155,7 @@ class GoogleDrive:
                                    params={"uploadType": "media", "supportsAllDrives": "true", "fields": FIELDS},
                                    content=data, headers={"Content-Type": mime})
         else:
-            boundary = "clawboundary7f3a"
+            boundary = "ephimerboundary7f3a"
             meta = json.dumps({"name": name, "parents": [parent], "mimeType": mime}).encode()
             body = (f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode() + meta
                     + f"\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n".encode() + data + f"\r\n--{boundary}--".encode())

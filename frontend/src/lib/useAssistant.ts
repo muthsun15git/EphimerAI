@@ -44,7 +44,7 @@ export type Budget = { tokens_used: number; token_limit: number; cost_used_usd: 
 
 export type VoicePrefs = { tts: boolean; voice: string; language: string };
 
-const PREFS_KEY = "claw.voicePrefs";
+const PREFS_KEY = "ephimerai.voicePrefs";
 const PREROLL_FRAMES = 15; // 300 ms of audio before the VAD fired
 const MIN_PTT_MS = 300;
 
@@ -58,7 +58,7 @@ function loadPrefs(): VoicePrefs {
 }
 
 let localId = 0;
-const ROLE_KEY = "claw.role";
+const ROLE_KEY = "ephimerai.role";
 const nextId = (prefix: string) => `${prefix}-${Date.now()}-${localId++}`;
 
 export type RoleInfo = { id: string; name: string; icon: string; department: string; description: string; examples: string[]; sensitivity: string };

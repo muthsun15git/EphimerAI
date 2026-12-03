@@ -1,4 +1,6 @@
-# Multimodal Claw Assistant
+# EphimerAI Assistant
+
+Powered by the EphimerAI Agentic Engine.
 
 A self-hosted **vision + voice** AI assistant that runs in your laptop browser and installs on your phone as an app (PWA). Point the camera at something, talk to it, and let it act in your email, social, and ERP accounts, with your approval for every action that sends, posts, or writes.
 
@@ -99,7 +101,7 @@ python scripts/lan_cert.py 192.168.1.20          # your computer's Wi-Fi IP
 PUBLIC_URL=https://192.168.1.20:8443 uvicorn app.main:app --host 0.0.0.0 --port 8443 \
   --ssl-certfile data/tls/server.crt --ssl-keyfile data/tls/server.key
 ```
-Install `backend/data/tls/ca/claw-local-ca.crt` on the phone as above, then open `https://192.168.1.20:8443`. The phone must be on the same Wi-Fi, and your firewall must allow inbound connections on port 8443. On the laptop itself, use `http://localhost:8000` rather than clicking past a certificate warning: browsers may then block the audio scripts the mic needs.
+Install `backend/data/tls/ca/ephimerai-local-ca.crt` on the phone as above, then open `https://192.168.1.20:8443`. The phone must be on the same Wi-Fi, and your firewall must allow inbound connections on port 8443. On the laptop itself, use `http://localhost:8000` rather than clicking past a certificate warning: browsers may then block the audio scripts the mic needs.
 
 **Install as an app:** open the URL, then *Share → Add to Home Screen* (iOS Safari) or *⋮ → Install app* (Android Chrome).
 

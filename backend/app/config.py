@@ -51,7 +51,7 @@ class Settings(BaseSettings):
     smtp_port: int = 587
     smtp_user: str = ""
     smtp_password: str = ""
-    smtp_from: str = ""  # e.g. "Claw <no-reply@example.com>"
+    smtp_from: str = ""  # e.g. "EphimerAI <no-reply@example.com>"
     smtp_security: str = "starttls"  # starttls | ssl | none
     # Camera recordings (kept under the nginx upload limit).
     recording_max_mb: int = 45

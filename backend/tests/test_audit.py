@@ -176,7 +176,7 @@ async def test_a_webhook_receives_signed_entries_and_a_dead_webhook_never_blocks
     import hmac
 
     body = got[0].content
-    assert got[0].headers["X-Claw-Signature"] == "sha256=" + hmac.new(b"whsec", body, hashlib.sha256).hexdigest()
+    assert got[0].headers["X-EphimerAI-Signature"] == "sha256=" + hmac.new(b"whsec", body, hashlib.sha256).hexdigest()
     assert json.loads(body)["seq"] == 1
 
     def dead(request):
@@ -197,4 +197,4 @@ async def test_a_syslog_server_receives_the_entries(db, user_id):
     await trail.aclose()  # network sinks send in the background; wait for it (a blocking recv would stall the event loop)
     data = udp.recv(65535).decode()
     udp.close()
-    assert "claw-audit" in data and '"action":"send_email"' in data and '"entry_hash":"' in data
+    assert "ephimerai-audit" in data and '"action":"send_email"' in data and '"entry_hash":"' in data

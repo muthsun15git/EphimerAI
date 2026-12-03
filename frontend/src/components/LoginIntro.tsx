@@ -28,6 +28,7 @@ export default function LoginIntro() {
     <section aria-label="About this app" className="w-full max-w-sm space-y-6 lg:max-w-xl">
       <div className="space-y-2">
         <h2 className="text-2xl leading-tight font-semibold text-balance">An assistant you can talk to and show things to</h2>
+        <p className="font-mono text-xs text-cyan">Powered by the EphimerAI Agentic Engine</p>
         <p className="text-sm leading-relaxed text-muted">
           Ask questions by voice, text or camera, and let it help with everyday work. It runs in your browser and can be installed on
           your phone.

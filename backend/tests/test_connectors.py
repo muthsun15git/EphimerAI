@@ -25,7 +25,7 @@ def upstream():
 
 @pytest.fixture
 def client(settings, monkeypatch, upstream):
-    monkeypatch.setenv("CLAW_GMAIL_API_BASE", f"{upstream.url}/gmail/v1")
+    monkeypatch.setenv("EPHIMERAI_GMAIL_API_BASE", f"{upstream.url}/gmail/v1")
     settings.connectors_enabled = True
     monkeypatch.setattr("app.main.get_settings", lambda: settings)
     with TestClient(create_app()) as c:
@@ -152,7 +152,7 @@ def _load(module_path: str, name: str):
 
 
 async def test_social_publish_requests():
-    social = _load("mcp_social/server.py", "claw_social_server")
+    social = _load("mcp_social/server.py", "ephimerai_social_server")
     seen = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -176,7 +176,7 @@ async def test_social_publish_requests():
 
 
 def test_sap_filter_building():
-    erp = _load("mcp_erp/server.py", "claw_erp_server")
+    erp = _load("mcp_erp/server.py", "ephimerai_erp_server")
     flt = erp.SapOData._filter({"Material": "M-1", "Plant": 1000, "Blocked": False, "Name": "O'Neil"}, "Qty gt 5")
     assert flt == "Material eq 'M-1' and Plant eq 1000 and Blocked eq false and Name eq 'O''Neil' and (Qty gt 5)"
     rows = erp.SapOData._rows({"d": {"results": [{"__metadata": {}, "SalesOrder": "1", "to_Item": {"x": 1}}]}})

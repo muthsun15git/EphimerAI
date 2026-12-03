@@ -7,7 +7,7 @@ lets uvicorn serve HTTPS on your LAN IP directly:
     uvicorn app.main:app --host 0.0.0.0 --port 8443 \
         --ssl-certfile data/tls/server.crt --ssl-keyfile data/tls/server.key
 
-Install data/tls/ca/claw-local-ca.crt on the phone once (see README, "lan").
+Install data/tls/ca/ephimerai-local-ca.crt on the phone once (see README, "lan").
 The CA is reused on later runs, so a new LAN IP only needs a new server cert.
 """
 
@@ -24,7 +24,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 TLS_DIR = Path(__file__).resolve().parents[1] / "data" / "tls"
-CA_CERT = TLS_DIR / "ca" / "claw-local-ca.crt"  # its own folder: safe to serve for download
+CA_CERT = TLS_DIR / "ca" / "ephimerai-local-ca.crt"  # its own folder: safe to serve for download
 CA_KEY = TLS_DIR / "ca.key"
 SERVER_CERT = TLS_DIR / "server.crt"
 SERVER_KEY = TLS_DIR / "server.key"
@@ -43,7 +43,7 @@ def _load_or_create_ca() -> tuple[x509.Certificate, ec.EllipticCurvePrivateKey]:
         return cert, key  # type: ignore[return-value]
 
     key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Claw Assistant Local CA")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "EphimerAI Local CA")])
     now = dt.datetime.now(dt.timezone.utc)
     cert = (
         x509.CertificateBuilder()

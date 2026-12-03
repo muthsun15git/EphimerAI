@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Multimodal Claw Assistant - setup & launch wizard (macOS / Linux / WSL / Git Bash)
+# EphimerAI Assistant - setup & launch wizard (macOS / Linux / WSL / Git Bash)
 #
 #   ./setup.sh              interactive setup, then start
 #   ./setup.sh start        start again with the saved choices
@@ -201,7 +201,7 @@ summary() {
   local url; url=$(env_get PUBLIC_URL)
   cat <<EOF
 
-${c_cyan}Claw Assistant is starting.${c_off}
+${c_cyan}EphimerAI Assistant is starting.${c_off}
   Open:         $url
   Access code:  $(env_get ACCESS_CODE)
 EOF
@@ -262,7 +262,7 @@ stop_all() {
 case "$COMMAND" in
   stop) stop_all; exit 0 ;;
   start) [ -f "$ENV_FILE" ] || die "No .env yet - run ./setup.sh first." ;;
-  setup) printf '%sMultimodal Claw Assistant setup%s\n\n' "$c_cyan" "$c_off" ;;
+  setup) printf '%sEphimerAI Assistant setup%s\n\n' "$c_cyan" "$c_off" ;;
 esac
 
 [ -f "$ENV_FILE" ] || cp "$ROOT/.env.example" "$ENV_FILE"

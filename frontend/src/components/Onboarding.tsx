@@ -191,7 +191,7 @@ export default function Onboarding({ assistant }: { assistant: Assistant }) {
           <Icon name="sparkle" size={26} />
         </span>
         <div>
-          <p className="font-mono text-[11px] tracking-widest text-muted uppercase">Claw Assistant</p>
+          <p className="font-mono text-[11px] tracking-widest text-muted">EphimerAI Assistant</p>
           <h1 className="text-xl font-semibold">Let&apos;s set up your account</h1>
         </div>
       </header>

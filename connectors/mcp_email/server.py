@@ -1,7 +1,7 @@
 """MCP server: email via the Gmail API (OAuth2) or any IMAP/SMTP mailbox.
 
 The server holds no credentials. Every call carries the requesting user's own
-credentials in the MCP request `_meta` under "claw/credentials":
+credentials in the MCP request `_meta` under "ephimerai/credentials":
 
   {"mode": "gmail", "access_token": "..."}
   {"mode": "imap", "imap_host": "...", "imap_port": 993, "username": "...", "password": "...",
@@ -31,12 +31,12 @@ import httpx
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-GMAIL_API = os.environ.get("CLAW_GMAIL_API_BASE", "https://gmail.googleapis.com/gmail/v1").rstrip("/")
+GMAIL_API = os.environ.get("EPHIMERAI_GMAIL_API_BASE", "https://gmail.googleapis.com/gmail/v1").rstrip("/")
 MAX_BODY_CHARS = 6000
-CREDS_KEY = "claw/credentials"
+CREDS_KEY = "ephimerai/credentials"
 
 mcp = MCPServer(
-    "claw-email",
+    "ephimerai-email",
     instructions="Search, read, draft and send email from the user's own mailbox (Gmail or IMAP/SMTP).",
 )
 

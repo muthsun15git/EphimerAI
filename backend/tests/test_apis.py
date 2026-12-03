@@ -510,7 +510,7 @@ async def test_a_relative_server_address_is_resolved_against_where_the_descripti
 @pytest.fixture
 def app_env(settings, monkeypatch, outbox):
     settings.require_registration = True
-    settings.smtp_host, settings.smtp_from = "smtp.test", "Claw <no-reply@test>"
+    settings.smtp_host, settings.smtp_from = "smtp.test", "EphimerAI <no-reply@test>"
     settings.api_allowed_hosts = "127.0.0.1"
     monkeypatch.setattr("app.main.get_settings", lambda: settings)
     with TestClient(create_app()) as client:
