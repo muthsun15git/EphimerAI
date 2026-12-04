@@ -17,6 +17,7 @@ from app.api import (
     account_routes,
     api_routes,
     schedule_routes,
+    usage_routes,
     sso_routes,
     approval_routes,
     skill_routes,
@@ -35,6 +36,7 @@ from app.cloud.service import CloudService
 from app.apis.service import ApiService
 from app.dbs.service import DatabaseService
 from app.docs.service import DocumentService
+from app.usage import UsageRecorder
 from app.mailer import Mailer
 from app.migrations import run_migrations
 from app.connectors.oauth import OAuthFlows
@@ -128,7 +130,8 @@ async def lifespan(app: FastAPI):
         trail=trail,
         orgs=app.state.orgs,
     )
-    app.state.router = ModalityRouter(settings, app.state.vault, db.sessionmaker)
+    app.state.usage = UsageRecorder(db.sessionmaker)
+    app.state.router = ModalityRouter(settings, app.state.vault, db.sessionmaker, app.state.usage)
     app.state.tools = builtin_registry()
     app.state.guardrails.register(*app.state.tools.policies())
     app.state.skills = SkillRegistry(
@@ -175,6 +178,7 @@ async def lifespan(app: FastAPI):
         await app.state.connectors.aclose()
         await app.state.video_jobs.aclose()
         await app.state.router.aclose()
+        await app.state.usage.flush()
         await db.dispose()
 
 
@@ -213,6 +217,7 @@ def create_app() -> FastAPI:
     app.include_router(org_routes.router)
     app.include_router(api_routes.router)
     app.include_router(schedule_routes.router)
+    app.include_router(usage_routes.router)
     app.include_router(sso_routes.router)
     app.include_router(skill_routes.router)
     app.include_router(audit_routes.router)

@@ -23,6 +23,7 @@ from app.router.providers.openai_compat import OpenAICompatLLM
 from app.router.providers.speech import DeepgramSTT, ElevenLabsTTS, OpenAISTT, OpenAITTS
 from app.router.types import LocalModelRequired, ProviderError, ProviderNotConfigured
 from app.security.vault import Vault
+from app.usage import MeteredLLM, UsageRecorder
 
 Modality = Literal["text", "vision", "stt", "tts", "image", "video"]
 LOCAL_NEEDS = {
@@ -136,7 +137,8 @@ class RouterConfig:
 
 
 class ModalityRouter:
-    def __init__(self, settings: Settings, vault: Vault, sessionmaker: async_sessionmaker):
+    def __init__(self, settings: Settings, vault: Vault, sessionmaker: async_sessionmaker, usage: UsageRecorder | None = None):
+        self.usage = usage
         self.settings = settings
         self.vault = vault
         self._sessionmaker = sessionmaker
@@ -219,7 +221,12 @@ class ModalityRouter:
             cred = Credential(cred.api_key, self.settings.local_tts_base_url, cred.source)
         if provider == "local" and modality == "stt":
             cred = Credential(cred.api_key, self.settings.local_stt_base_url, cred.source)
-        return await self._adapter(provider, modality, model, cred)
+        return self._metered(await self._adapter(provider, modality, model, cred), user_id, modality)
+
+    def _metered(self, adapter: Any, user_id: str, modality: Modality) -> Any:
+        if self.usage is None or modality not in ("text", "vision"):
+            return adapter
+        return MeteredLLM(adapter, self.usage, user_id, modality)
 
     async def get_light_text(self, user_id: str, *, local_only: bool = False) -> Any:
         """A small, fast text model on the user's default text provider.
@@ -236,7 +243,8 @@ class ModalityRouter:
         )
         if provider is None:
             return await self.get(user_id, "text")
-        return await self._adapter(provider, "text", LIGHT_TEXT_MODELS[provider], cfg.creds[provider])
+        adapter = await self._adapter(provider, "text", LIGHT_TEXT_MODELS[provider], cfg.creds[provider])
+        return self._metered(adapter, user_id, "text")
 
     async def _adapter(self, provider: str, modality: Modality, model: str, cred: Credential) -> Any:
         fingerprint = hashlib.sha256(f"{cred.api_key}|{cred.base_url}".encode()).hexdigest()[:16]

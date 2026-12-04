@@ -271,3 +271,27 @@ class ExternalIdentity(Base):
     email: Mapped[str] = mapped_column(String(254), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ModelCall(Base):
+    """One call to a chat model: sizes, cost, time and result. Never any message content."""
+
+    __tablename__ = "model_calls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, index=True)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
+    task: Mapped[str] = mapped_column(String(48))  # chat | document_index | document_search | invoice | other
+    turn_id: Mapped[str] = mapped_column(String(32), default="")
+    modality: Mapped[str] = mapped_column(String(16))
+    provider: Mapped[str] = mapped_column(String(32))
+    model: Mapped[str] = mapped_column(String(120))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)  # all input, cached included
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    # end | tool_use | max_tokens | refusal | error | interrupted
+    outcome: Mapped[str] = mapped_column(String(16))
+    tools: Mapped[str] = mapped_column(String(300), default="")  # names of the tools the model asked for

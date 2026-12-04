@@ -18,6 +18,7 @@ from collections import deque
 from typing import TYPE_CHECKING, Any
 from zoneinfo import available_timezones
 
+from app import usage
 from app.agent.prompts import build_system_prompt
 from app.agent.roles import RolesMixin
 from app.agent.sovereign import SovereignMixin
@@ -224,7 +225,8 @@ class Session(RolesMixin, SovereignMixin):
             if self.guest:
                 await self._guest_turn(turn_id, text or "")
             else:
-                await self._respond(turn_id, text or "")
+                with usage.task("chat", turn_id):
+                    await self._respond(turn_id, text or "")
         except asyncio.CancelledError:
             await self.conn.send_json({"type": "turn_cancelled", "turn_id": turn_id})
             raise
@@ -374,7 +376,7 @@ class Session(RolesMixin, SovereignMixin):
         self._trim_history()
 
         tts = TtsPipeline(self, turn_id) if self.tts_enabled else None
-        usage = Usage()
+        spent = Usage()
         reply: list[str] = []
         pending_calls: list[ToolCall] = []
         partial: list[str] = []
@@ -404,7 +406,7 @@ class Session(RolesMixin, SovereignMixin):
                         result = event.result
                 partial = []
                 assert result is not None
-                usage = usage + result.usage
+                spent = spent + result.usage
                 self.budget.charge(result.usage.total_tokens, result.usage.cost_usd)
                 self.history.append(result.message)
                 reply.append(result.message.text)
@@ -431,7 +433,7 @@ class Session(RolesMixin, SovereignMixin):
                 await tts.finish()
             await self.conn.send_json({
                 "type": "assistant_done", "turn_id": turn_id, "text": "".join(reply),
-                "usage": {"tokens": usage.total_tokens, "cost_usd": round(usage.cost_usd, 5)},
+                "usage": {"tokens": spent.total_tokens, "cost_usd": round(spent.cost_usd, 5)},
                 "budget": self.budget.snapshot(),
             })
         except BaseException:

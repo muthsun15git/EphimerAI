@@ -15,6 +15,7 @@ from app.finance.match import Invoice, MatchInputError, PurchaseOrder, Tolerance
 from app.finance.sources import load_from_database
 from app.router.types import ProviderError, ToolSpec
 from app.security.guardrails import ToolPolicy
+from app.usage import task as usage_task
 
 MAX_KEPT = 20
 VERDICTS = {"matched": "MATCHED", "matched_with_warnings": "MATCHED WITH WARNINGS", "mismatch": "MISMATCH: do not pay yet"}
@@ -47,7 +48,8 @@ async def _read_invoice(args: dict[str, Any], ctx: Any) -> str:
             llm = await ctx.router.get(ctx.user_id, modality, local_only=True)
         else:
             llm = await ctx.llm_for(modality) if ctx.llm_for else await ctx.router.get(ctx.user_id, modality)
-        data, usage = await extract.extract_invoice(llm, image=image, text=text)
+        with usage_task("invoice"):
+            data, usage = await extract.extract_invoice(llm, image=image, text=text)
     except extract.ExtractError as exc:
         return str(exc)
     except ProviderError as exc:

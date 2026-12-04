@@ -18,6 +18,7 @@ import numpy as np
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app import usage
 from app.docs import llm as llm_steps
 from app.docs.chunk import chunk_blocks
 from app.docs.embed import EMBED_MODEL, Embedder, EmbeddingError, OpenAIEmbedder
@@ -205,8 +206,9 @@ class DocumentService:
                 if self._contextual and len(drafts) <= MAX_CONTEXTUAL_CHUNKS:
                     try:
                         light = await self._router.get_light_text(user_id)
-                        summary = await llm_steps.summarize(light, title, "\n\n".join(texts))
-                        contexts = await llm_steps.contextualize(light, title, summary, texts)
+                        with usage.task("document_index", f"index-{doc_id[:24]}"):
+                            summary = await llm_steps.summarize(light, title, "\n\n".join(texts))
+                            contexts = await llm_steps.contextualize(light, title, summary, texts)
                         contextual = any(contexts)
                     except Exception:
                         log.warning("Contextual retrieval skipped for %s", doc_id, exc_info=True)
@@ -352,7 +354,8 @@ class DocumentService:
         if local_only:
             first, alternatives = None, []
         elif use_rewrite and light is not None:
-            first, alternatives = await asyncio.gather(embedder.embed([query]), llm_steps.rewrite(light, query))
+            with usage.task("document_search"):
+                first, alternatives = await asyncio.gather(embedder.embed([query]), llm_steps.rewrite(light, query))
         else:
             first, alternatives = await embedder.embed([query]), []
         queries = [query, *alternatives]
@@ -371,7 +374,8 @@ class DocumentService:
         scores: dict[int, float] = {idx: s for idx, s in pool}
         order = [idx for idx, _ in pool]
         if use_rerank and light is not None:
-            rr = await llm_steps.rerank(light, query, [(idx, ui.chunks[idx]["text"]) for idx in order])
+            with usage.task("document_search"):
+                rr = await llm_steps.rerank(light, query, [(idx, ui.chunks[idx]["text"]) for idx in order])
             if rr is not None:
                 kept = [idx for idx in order if rr.get(idx, 0.0) >= MIN_RERANK_SCORE]
                 order = sorted(kept, key=lambda i: (-rr[i], order.index(i)))
