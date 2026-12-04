@@ -12,7 +12,7 @@ import Onboarding from "@/components/Onboarding";
 import VisionCapture, { CAMERA_EVENT } from "@/components/VisionCapture";
 import VoiceOrb from "@/components/VoiceOrb";
 import { api, type Me } from "@/lib/api";
-import { AUTO_CAMERA_KEY } from "@/lib/prefs";
+import { ASK_KEY, AUTO_CAMERA_KEY } from "@/lib/prefs";
 import { useAssistant } from "@/lib/useAssistant";
 
 
@@ -69,6 +69,18 @@ function Workspace({ me }: { me: Me }) {
   useEffect(() => {
     if (connection !== "open" || welcomed.current) return;
     welcomed.current = true;
+    // A question asked from another screen: answer it, without the greeting, menu or camera in the way.
+    let asked: string | null = null;
+    try {
+      asked = sessionStorage.getItem(ASK_KEY);
+      sessionStorage.removeItem(ASK_KEY);
+    } catch {
+      /* storage unavailable */
+    }
+    if (asked) {
+      void assistant.sendText(asked);
+      return;
+    }
     assistant.greet();
     setMenuOpen(true);
     let autoCamera = true;
