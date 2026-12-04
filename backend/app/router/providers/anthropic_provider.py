@@ -169,6 +169,8 @@ def from_anthropic_response(final: Any) -> ChatResult:
     usage = Usage(
         input_tokens=u.input_tokens + cache_read + cache_write,
         output_tokens=u.output_tokens,
+        cache_read_tokens=cache_read,
+        cache_write_tokens=cache_write,
         cost_usd=cost_usd(
             final.model, u.input_tokens, u.output_tokens,
             cache_read_tokens=cache_read, cache_write_tokens=cache_write,

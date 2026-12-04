@@ -88,9 +88,14 @@ function ActivityPage() {
         <Link href="/" className="font-mono text-sm text-muted hover:text-cyan">
           ← Back to assistant
         </Link>
-        <Link href="/approvals/" className="font-mono text-sm text-muted hover:text-cyan">
-          Approvals
-        </Link>
+        <nav className="flex gap-4">
+          <Link href="/usage/" className="font-mono text-sm text-muted hover:text-cyan">
+            Usage and cost
+          </Link>
+          <Link href="/approvals/" className="font-mono text-sm text-muted hover:text-cyan">
+            Approvals
+          </Link>
+        </nav>
       </header>
       <div>
         <h1 className="text-2xl font-semibold">Activity log</h1>
