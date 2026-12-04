@@ -2,6 +2,8 @@
 
 Powered by the EphimerAI Agentic Engine.
 
+Website: [ephimerai.com](https://ephimerai.com)
+
 A self-hosted **vision + voice** AI assistant that runs in your laptop browser and installs on your phone as an app (PWA). Point the camera at something, talk to it, and let it act in your email, social, and ERP accounts, with your approval for every action that sends, posts, or writes.
 
 - **Any provider:** OpenAI, Anthropic, Gemini, NVIDIA NIM, or local models (Ollama / vLLM) for text and vision; Whisper / Deepgram for speech-to-text; OpenAI / ElevenLabs / Kokoro / Piper for speech; DALL-E / Flux / Gemini for images; Kie.ai / Runway for video.
@@ -46,7 +48,7 @@ Approval requests appear as a card on **every device you're signed in on**. You 
 - Laptop browser, or installed on your phone's home screen as an app (PWA) on iPhone and Android.
 - Handles phone realities: notch and home-bar safe areas, recovers when a call or app switch interrupts the mic or camera, reconnects after network drops, and keeps the screen awake in hands-free mode.
 
-> **Status:** phases 0–7 are built and tested; documents, structured data and custom integrations are next. The test suites, a browser test with real speech and camera, and live calls to OpenAI, Anthropic, Gemini and Kie.ai pass, and voice and camera work on a real phone over LAN HTTPS. Not yet confirmed with live Gmail/LinkedIn/X/ERP accounts; reports welcome. See [Roadmap](#roadmap).
+> **Status:** the assistant, documents with citations, SQL databases, OpenAPI integrations, approvals, organisations and single sign-on are built and covered by the test suites. A browser test with real speech and camera and live calls to OpenAI, Anthropic, Gemini and Kie.ai pass, and voice and camera work on a real phone over LAN HTTPS. Not yet confirmed with live Gmail, LinkedIn, X, ERP, Google Drive or OneDrive accounts; reports welcome. Charts and adding your own MCP server are not built yet. See [Roadmap](#roadmap).
 
 ---
 
@@ -214,9 +216,14 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the free checks o
 - [x] **Phase 5:** Vision + Voice workspace (push-to-talk, hands-free VAD, waveform, streaming TTS, camera with manual shutter + opt-in live sampling, multimodal feed with approval cards, media and data tables) and the `/settings` page (provider keys, routing, account connections, voice, activity log)
 - [x] **Phase 6:** mobile hardening (iOS safe areas, no focus zoom, recovery from mic/camera/audio interruptions, screen wake lock in hands-free mode), CI, docs
 - [x] **Phase 7:** help knowledge base: `get_help` tool and `/api/help` that answer from setup-aware articles, Help panel, help cards in the conversation, suggestion chips
-- [ ] **Phase 8:** "Ask my documents": uploads, Drive/OneDrive sync, search with citations
-- [ ] **Phase 9:** structured data: spreadsheets/CSV, SQL databases (read-only by default), Google Sheets, charts
-- [ ] **Phase 10:** bring your own integration: any MCP server or OpenAPI REST API from Settings, under the same guardrails
+- [x] **Phase 8:** "Ask my documents": uploads, Drive/OneDrive/SharePoint sync, search with citations, summaries
+- [x] **Structured data:** spreadsheets and CSV as documents, SQL databases (read-only unless you allow changes)
+- [x] **Integrations:** any OpenAPI or Swagger REST API from Connections ([guide](docs/API_CONNECTOR.md))
+- [x] **Teams and control:** [organisations, roles and invites](docs/ORGANISATIONS.md), [approvals and audit](docs/GOVERNANCE.md), [data sovereignty](docs/SOVEREIGNTY.md), [role packs](docs/SKILLS.md), [single sign-on](docs/SIGN_IN.md), usage and cost
+- [x] **Field and finance work:** [invoice reading and three-way match](docs/FINANCE.md), [barcode scanning and scheduled posts](docs/SCANNING_AND_SCHEDULING.md)
+- [ ] **Next:** charts over your data
+- [ ] **Next:** add your own MCP server from Settings, under the same guardrails
+- [ ] **Next:** lower cost per request, starting with the measurements on the usage page
 
 ## License
 [MIT](LICENSE)
