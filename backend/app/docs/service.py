@@ -30,6 +30,7 @@ log = logging.getLogger(__name__)
 MAX_CONTEXTUAL_CHUNKS = 1500  # beyond this, indexing uses heading paths only (cost guard)
 CANDIDATES = 40  # per ranking, per phrasing
 RERANK_POOL = 24
+READ_PART_CHARS = 40_000  # one read of a long document; the rest is fetched as further parts
 MIN_RERANK_SCORE = 4.0
 NEIGHBOUR_CHARS = 450
 
@@ -400,14 +401,24 @@ class DocumentService:
 
     # ---------------------------------------------------------------- read
 
-    async def read(self, user_id: str, doc_ref: str, *, page: int | None = None, max_chars: int = 12_000) -> tuple[str, str]:
-        """Full text (or one page/slide) of a document found by id or title. Returns (title, text)."""
+    async def read(
+        self, user_id: str, doc_ref: str, *, page: int | None = None, part: int = 1, max_chars: int = READ_PART_CHARS,
+    ) -> tuple[str, str]:
+        """Text of a document (or one page/slide) found by id or title; "latest" is the newest one. A long text comes
+        in parts of `max_chars`. Returns (title, text)."""
         async with self._sm() as db:
-            docs = (await db.scalars(select(Document).where(Document.user_id == user_id, Document.status == "ready"))).all()
+            docs = (await db.scalars(
+                select(Document).where(Document.user_id == user_id, Document.status == "ready")
+                .order_by(Document.created_at.desc())
+            )).all()
+        ref = doc_ref.strip().lower()
         match = next((d for d in docs if d.id == doc_ref), None) or next(
-            (d for d in docs if doc_ref.lower() in d.title.lower()), None)
+            (d for d in docs if ref and ref in d.title.lower()), None)
+        if match is None and ref == "latest" and docs:
+            match = docs[0]
         if match is None:
-            raise DocumentError(f"No indexed document matches '{doc_ref}'.")
+            titles = "; ".join(d.title for d in docs[:20])
+            raise DocumentError(f"No indexed document matches '{doc_ref}'." + (f" Documents, newest first: {titles}" if titles else ""))
         async with self._sm() as db:
             stmt = select(Chunk).where(Chunk.doc_id == match.id).order_by(Chunk.ordinal)
             chunks = (await db.scalars(stmt)).all()
@@ -416,6 +427,11 @@ class DocumentService:
             if not chunks:
                 raise DocumentError(f"'{match.title}' has no text on page {page}.")
         text = "\n\n".join(c.text for c in chunks)
-        if len(text) > max_chars:
-            text = text[:max_chars] + f"\n\n[Truncated at {max_chars} characters. Ask for a specific page or use search.]"
-        return match.title, text
+        parts = max(1, -(-len(text) // max_chars))
+        if not 1 <= part <= parts:
+            raise DocumentError(f"'{match.title}' has {parts} part(s).")
+        piece = text[(part - 1) * max_chars : part * max_chars]
+        if parts > 1:
+            more = f" Call read_document again with part={part + 1} for the next part." if part < parts else ""
+            piece += f"\n\n[Part {part} of {parts}.{more}]"
+        return match.title, piece

@@ -258,6 +258,24 @@ async def test_ingest_search_cite_and_delete(svc, user_id):
     assert all(h.title != "travel-policy.docx" for h in await svc.search(user_id, "meal allowance"))
 
 
+async def test_read_long_document_in_parts_and_latest(svc, user_id):
+    await svc.add(user_id, "old.md", b"# Old\n\nEarlier file.")
+    await svc.wait_idle()
+    body = "# Report\n\n" + "\n\n".join(f"Paragraph {i} about operations." for i in range(60)) + "\n\nThe closing figure is 4711."
+    await svc.add(user_id, "report.md", body.encode())
+    await svc.wait_idle()
+
+    title, first = await svc.read(user_id, "latest", max_chars=500)
+    assert title == "report.md" and "part=2" in first and "4711" not in first
+    count = int(first.rsplit("[Part 1 of ", 1)[1].split(".")[0])
+    _, last = await svc.read(user_id, "report", part=count, max_chars=500)
+    assert "4711" in last and f"part={count + 1}" not in last
+    with pytest.raises(DocumentError):
+        await svc.read(user_id, "report", part=count + 1, max_chars=500)
+    with pytest.raises(DocumentError, match="report.md; old.md"):
+        await svc.read(user_id, "nothing-like-this")
+
+
 async def test_contextual_text_is_used_for_retrieval(svc, user_id):
     await svc.add(user_id, "handbook.md", b"# Leave\n\nEmployees receive 25 days.")
     await svc.wait_idle()

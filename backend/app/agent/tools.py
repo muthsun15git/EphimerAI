@@ -273,7 +273,8 @@ async def _read_document(args: dict[str, Any], ctx: ToolContext) -> str:
     from app.docs.service import DocumentError
 
     try:
-        title, text = await ctx.docs.read(ctx.user_id, str(args.get("document") or ""), page=args.get("page"))
+        title, text = await ctx.docs.read(ctx.user_id, str(args.get("document") or ""), page=args.get("page"),
+                                          part=int(args.get("part") or 1))
     except DocumentError as exc:
         return str(exc)
     return f"{title}" + (f" (page {args['page']})" if args.get("page") else "") + f"\n\n{text}"
@@ -309,14 +310,16 @@ READ_DOCUMENT_TOOL = Tool(
     spec=ToolSpec(
         name="read_document",
         description=(
-            "Read the text of one document, or one page/slide of it, when search passages aren't enough "
-            "(for example to summarise a whole file). Identify it by the title shown in search results."
+            "Read the whole text of one document, or one page/slide of it. Use this, not search_documents, to "
+            "summarise, explain or describe a document. Identify it by title (or part of it); pass 'latest' for the "
+            "document added most recently. Long documents come in parts: read every part before summarising."
         ),
         parameters={
             "type": "object",
             "properties": {
-                "document": {"type": "string", "description": "Document title (or part of it) or id."},
+                "document": {"type": "string", "description": "Document title (or part of it), id, or 'latest'."},
                 "page": {"type": "integer", "description": "Optional page or slide number."},
+                "part": {"type": "integer", "description": "Which part of a long document, starting at 1."},
             },
             "required": ["document"],
             "additionalProperties": False,

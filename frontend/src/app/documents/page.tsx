@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 import AuthGate from "@/components/AuthGate";
 import { ApiError, api, BACKEND_URL } from "@/lib/api";
+import { ASK_KEY } from "@/lib/prefs";
 
 type Doc = {
   id: string;
@@ -39,6 +41,19 @@ function DocumentsPage() {
   const [passages, setPassages] = useState<Passage[]>();
   const [searching, setSearching] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const router = useRouter();
+
+  // The assistant writes the answer, so send the question to the conversation. Session storage rather than the
+  // address, so that no outside link can make the assistant act on a message the person didn't send.
+  const ask = (question: string) => {
+    try {
+      sessionStorage.setItem(ASK_KEY, question);
+    } catch {
+      setMessage({ ok: false, text: "Couldn't pass the question on. Type it on the assistant screen instead." });
+      return;
+    }
+    router.push("/");
+  };
 
   const load = useCallback(() => api<DocsResponse>("/api/documents").then(setData).catch((e) => setMessage({ ok: false, text: errorText(e) })), []);
   useEffect(() => {
@@ -161,6 +176,11 @@ function DocumentsPage() {
             </p>
             {d.error && <p className="text-xs text-danger">{d.error}</p>}
             <div className="flex gap-3 text-sm">
+              {d.status === "ready" && (
+                <button type="button" className="font-medium text-cyan hover:underline" onClick={() => ask(`Summarise the document "${d.title}".`)}>
+                  Summarise
+                </button>
+              )}
               <a className="text-cyan underline" href={`${BACKEND_URL}/api/documents/${d.id}/download`}>
                 Download
               </a>
@@ -181,12 +201,12 @@ function DocumentsPage() {
 
       {ready > 0 && (
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-muted">Try a search</h2>
+          <h2 className="text-sm font-semibold text-muted">Ask about your documents</h2>
           <form
             className="flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              void search();
+              if (query.trim()) ask(`Using my documents: ${query.trim()}`);
             }}
           >
             <input
@@ -195,8 +215,11 @@ function DocumentsPage() {
               placeholder="Ask about your documents…"
               className="min-w-0 flex-1 rounded-lg border border-line bg-obsidian px-3 py-2 text-sm outline-none focus:border-cyan"
             />
-            <button type="submit" disabled={searching} className="rounded-lg border border-line px-3 py-2 text-sm hover:border-cyan disabled:opacity-40">
-              {searching ? "Searching…" : "Search"}
+            <button type="submit" disabled={!query.trim()} className="rounded-lg bg-cyan px-4 py-2 text-sm font-medium text-obsidian disabled:opacity-40">
+              Ask
+            </button>
+            <button type="button" disabled={searching || !query.trim()} onClick={() => void search()} className="rounded-lg border border-line px-3 py-2 text-sm hover:border-cyan disabled:opacity-40">
+              {searching ? "Searching…" : "Find passages"}
             </button>
           </form>
           {passages?.length === 0 && <p className="text-sm text-muted">No relevant passages found.</p>}
